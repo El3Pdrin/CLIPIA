@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location backend; $D='C:/Users/pedro/AppData/Local/Temp/claude/s/724713845546/scratchpad/dev'; $env:DATABASE_URL=\"sqlite:///$D/dev.db\"; $env:STORAGE_LOCAL_DIR=\"$D/storage\"; $env:WORK_DIR=\"$D/work\"; $env:FFMPEG_DISABLED='true'; $env:CELERY_TASK_ALWAYS_EAGER='true'; $env:RATE_LIMIT_ENABLED='false'; .venv/Scripts/alembic upgrade head; if ($?) { .venv/Scripts/uvicorn app.main:app --port 8000 }"],
+      "port": 8000
+    },
+    {
+      "name": "frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
+      "port": 3000
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+"""Interfaces dos adaptadores de provedores.
+
+Regras: mocks são claramente identificados (is_mock=True / marca "MOCK"), não
+fingem vídeo real e não cobram dinheiro real. Implementações reais só usam APIs
+documentadas oficialmente; quando não há implementação/chave, o provedor fica
+"aguardando configuração" (ProviderNotConfigured) e nada é cobrado.
+"""
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+
+@dataclass
+class ProviderResult:
+    provider: str
+    is_mock: bool
+    data: dict = field(default_factory=dict)
+    cost_cents: int = 0
+
+
+class Provider(ABC):
+    name: str = "base"
+    is_mock: bool = False
+
+    def configured(self) -> bool:
+        return True
+
+
+class LLMProvider(Provider):
+    @abstractmethod
+    def generate_story_script(self, *, prompt: str, duration_seconds: int, style: str, language: str, characters: list[dict]) -> ProviderResult:
+        """data = {"script": dict} (validado depois por Pydantic)."""
+
+    @abstractmethod
+    def detect_moments(self, *, transcript: list[dict], clip_count: int, min_seconds: int, max_seconds: int, language: str) -> ProviderResult:
+        """data = {"moments": [{start,end,title,score}]}"""
+
+    @abstractmethod
+    def analyze_youtube_reference(self, *, reference: dict, niche: str, language: str) -> ProviderResult:
+        """data = {"analysis": dict} (Estúdio YouTube: análise de vídeo de referência, sem copiar conteúdo)."""
+
+    @abstractmethod
+    def analyze_style_reference(self, *, frames: list[bytes], extracted_palette: list[str], notes: str, language: str) -> ProviderResult:
+        """data = {"style": dict}: preset original de edição inferido de quadros JPEG de uma referência."""
+
+    @abstractmethod
+    def generate_youtube_script(self, *, theme: str, brief: dict, scene_count: int, language: str) -> ProviderResult:
+        """data = {"script": dict} no formato YT_SCRIPT_SCHEMA (roteiro estruturado + cenas + verificação de qualidade)."""
+
+    @abstractmethod
+    def revise_youtube_script(self, *, script: dict, action: str, instruction: str, brief: dict, language: str) -> ProviderResult:
+        """data = {"script": dict}: aplica uma ferramenta (expandir, resumir, alterar tom...) mantendo o formato."""
+
+    @abstractmethod
+    def generate_youtube_metadata(self, *, script: dict, brief: dict, language: str) -> ProviderResult:
+        """data = {"metadata": dict}: títulos, descrição, hashtags e tags."""
+
+
+class TranscriptionProvider(Provider):
+    @abstractmethod
+    def transcribe(self, *, media_path: str, duration_seconds: float, language: str) -> ProviderResult:
+        """data = {"segments": [{start,end,text}]}"""
+
+
+class ImageProvider(Provider):
+    @abstractmethod
+    def generate_image(self, *, prompt: str, aspect: str, out_path: str, label: str) -> ProviderResult:
+        """Escreve PNG em out_path."""
+
+
+class AnimationProvider(Provider):
+    @abstractmethod
+    def animate(self, *, image_path: str, duration_seconds: float, aspect: str, out_path: str) -> ProviderResult:
+        """Escreve MP4 em out_path. Mock: retorna data={"strategy": "kenburns"} e o render faz zoom simples."""
+
+
+class TTSProvider(Provider):
+    @abstractmethod
+    def synthesize(self, *, text: str, voice: str | None, language: str, out_path: str, duration_hint: float) -> ProviderResult:
+        """Escreve áudio em out_path ou data={"silent": True} no mock."""
+
+
+class StorageProvider(Provider):
+    @abstractmethod
+    def put_file(self, local_path: str, key: str, content_type: str) -> None: ...
+
+    @abstractmethod
+    def get_file(self, key: str, local_path: str) -> None: ...
+
+    @abstractmethod
+    def signed_url(self, key: str, expires: int) -> str: ...
+
+    @abstractmethod
+    def delete(self, key: str) -> None: ...
+
+
+class PaymentProvider(Provider):
+    needs_customer: bool = False  # gateway exige cliente cadastrado (CPF/CNPJ) antes de cobrar
+    is_test: bool = False  # ambiente de testes do gateway (ex.: Asaas Sandbox): nunca é receita real
+
+    @abstractmethod
+    def create_checkout(self, *, payment, package: dict, payer_email: str) -> dict:
+        """Retorna {provider_payment_id?, preference_id?, checkout_url?, pix_qr_code?, pix_qr_code_base64?}."""
+
+    @abstractmethod
+    def get_payment(self, provider_payment_id: str) -> dict:
+        """Retorna {id, status, external_reference, transaction_amount}."""
+
+    @abstractmethod
+    def verify_webhook(self, *, headers: dict, query: dict) -> bool: ...
+
+    # Assinaturas (cobrança recorrente mensal ou anual)
+    def create_subscription(self, *, subscription, plan: dict, payer_email: str, amount_cents: int | None = None,
+                            frequency_months: int = 1) -> dict:
+        """Retorna {provider_subscription_id, checkout_url?, provider_status}."""
+        raise NotImplementedError
+
+    def update_subscription_amount(self, provider_subscription_id: str, amount_cents: int, reason: str) -> None:
+        """Altera o valor das próximas cobranças (troca de plano vale a partir da próxima cobrança)."""
+        raise NotImplementedError
+
+    def get_subscription(self, provider_subscription_id: str) -> dict:
+        """Retorna {id, status, external_reference, next_payment_date?}."""
+        raise NotImplementedError
+
+    def cancel_subscription(self, provider_subscription_id: str) -> None:
+        raise NotImplementedError
+
+    def get_subscription_charge(self, charge_id: str) -> dict:
+        """Retorna {id, subscription_id, status (approved|pending|rejected|refunded), transaction_amount}."""
+        raise NotImplementedError

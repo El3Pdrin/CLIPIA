@@ -1,0 +1,279 @@
+"""Configuração central. Todos os segredos vêm exclusivamente de variáveis de ambiente."""
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # .env do backend + .env.local da raiz do projeto (o último tem prioridade). Variáveis do sistema prevalecem sobre ambos.
+    model_config = SettingsConfigDict(env_file=(".env", "../.env.local"), env_file_encoding="utf-8", extra="ignore")
+
+    # Marca (provisória e configurável)
+    BRAND_NAME: str = "CLIPIA"
+
+    ENV: Literal["development", "test", "production"] = "development"
+    SECRET_KEY: str = "dev-only-change-me-please-32-characters-min"
+    ACCESS_TOKEN_MINUTES: int = 60 * 24
+    COOKIE_SECURE: bool = False
+    COOKIE_DOMAIN: str | None = None
+
+    DATABASE_URL: str = "postgresql+psycopg://app:app@localhost:5432/app"
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_TASK_ALWAYS_EAGER: bool = False
+
+    API_PUBLIC_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = "http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:3000"
+
+    # Proxies reversos confiáveis à frente da API (0 = ignora X-Forwarded-For; 1 = um proxy, ex.: Nginx/Traefik).
+    TRUSTED_PROXY_HOPS: int = 0
+    DOCS_ENABLED: bool | None = None  # padrão: desativado em produção
+    LOG_LEVEL: str = "INFO"
+    LOG_JSON: bool = False
+
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_PER_MINUTE: int = 120
+    RATE_LIMIT_AUTH_PER_MINUTE: int = 10
+
+    # Provedores de IA
+    AI_PROVIDER_MODE: Literal["mock", "live"] = "mock"
+    LLM_PROVIDER: str | None = None  # mock | anthropic
+    IMAGE_PROVIDER: str | None = None  # mock | none
+    ANIMATION_PROVIDER: str | None = None  # mock | none
+    TTS_PROVIDER: str | None = None  # mock | none
+    TRANSCRIPTION_PROVIDER: str | None = None  # mock | none
+    ANTHROPIC_API_KEY: str | None = None
+    ANTHROPIC_MODEL: str = "claude-opus-5-5"
+    ANTHROPIC_EFFORT: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    FREE_SCRIPT_GENERATIONS_PER_PROJECT: int = 5
+
+    # Importação de vídeo por link (YouTube / clipes da Twitch)
+    MEDIA_IMPORT_PROVIDER: str | None = None  # ytdlp | mock | none (padrão: mock no modo mock, senão none)
+    TWITCH_CLIENT_ID: str | None = None  # opcional: valida clipes pela API oficial (Helix) antes de importar
+    TWITCH_CLIENT_SECRET: str | None = None
+    # Estúdio YouTube — OAuth do Google (nunca versionar valores reais)
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    GOOGLE_OAUTH_REDIRECT_URI: str | None = None  # padrão: {API_PUBLIC_URL}/api/v1/youtube/oauth/callback
+    TOKEN_ENCRYPTION_KEY: str | None = None  # chave Fernet para criptografar tokens OAuth
+    # Caçador de Ideias: dados públicos via YouTube Data API (chave de API restrita à YouTube Data API v3)
+    YOUTUBE_API_KEY: str | None = None
+    YOUTUBE_DAILY_QUOTA: int = 9000  # unidades/dia reservadas para pesquisas (cota padrão do Google: 10.000)
+    YOUTUBE_SEARCHES_PER_USER_DAY: int = 40
+    YOUTUBE_SEARCH_CACHE_SECONDS: int = 21600
+    # Publicação: orçamento diário de unidades da YouTube Data API para envios (videos.insert + thumbnails.set).
+    # Conferir os custos vigentes na documentação do Google e a cota liberada para o projeto.
+    YOUTUBE_UPLOAD_DAILY_QUOTA: int = 10000
+    YOUTUBE_UPLOAD_QUOTA_COST: int = 1600
+    YOUTUBE_THUMBNAIL_QUOTA_COST: int = 50
+
+    # Storage
+    STORAGE_PROVIDER: Literal["local", "r2"] = "local"
+    STORAGE_LOCAL_DIR: str = "./storage"
+    SIGNED_URL_TTL_SECONDS: int = 3600
+    R2_ACCOUNT_ID: str | None = None
+    R2_ACCESS_KEY_ID: str | None = None
+    R2_SECRET_ACCESS_KEY: str | None = None
+    R2_BUCKET: str | None = None
+
+    # Mídia
+    FFMPEG_BIN: str = "ffmpeg"
+    FFPROBE_BIN: str = "ffprobe"
+    FFMPEG_DISABLED: bool = False
+    MAX_UPLOAD_MB: int = 2048
+    MAX_UPLOAD_MINUTES: int = 180
+    WORK_DIR: str = "./work"
+
+    # Pagamentos
+    PAYMENT_PROVIDER: Literal["mock", "mercadopago", "asaas"] = "mock"
+    MERCADOPAGO_ACCESS_TOKEN: str | None = None
+    # Asaas (ambiente preparado; ainda sem serviço de cobrança ativo). Somente servidor: nunca expor ao frontend.
+    ASAAS_API_KEY: SecretStr | None = None
+    ASAAS_API_URL: str = "https://api-sandbox.asaas.com/v3"
+    ASAAS_ENV: Literal["sandbox", "production"] = "sandbox"
+    # Token dos webhooks (32–255 caracteres), configurado no painel do Asaas. Diferente da chave da API.
+    ASAAS_WEBHOOK_TOKEN: SecretStr | None = None
+    # Obrigatório para contas Asaas criadas a partir de 13/06/2024 (identifica a aplicação).
+    ASAAS_USER_AGENT: str = "CLIPIA/1.0"
+    # Trava de segurança: pagamentos reais (ASAAS_ENV=production) só com liberação explícita.
+    ASAAS_ALLOW_PRODUCTION: bool = False
+    MERCADOPAGO_WEBHOOK_SECRET: str | None = None
+    MERCADOPAGO_API_BASE: str = "https://api.mercadopago.com"
+
+    # Créditos (preço e consumo provisórios, configuráveis)
+    CREDIT_BASE_PACK_CREDITS: int = 30
+    CREDIT_BASE_PACK_PRICE_CENTS: int = 500
+    PRICE_STORY_30S: int = 18
+    PRICE_STORY_60S: int = 30
+    PRICE_STORY_120S: int = 55
+    PRICE_STORY_300S: int = 125
+    PRICE_SCENE_CHANGE: int = 5
+    PRICE_TEXT_EDIT: int = 0
+    PRICE_CAPTION_EDIT: int = 0
+    PRICE_MUSIC_EDIT: int = 0
+    PRICE_CLIPS_PER_SOURCE_MINUTE: int = 2  # análise do vídeo-fonte
+    PRICE_CLIPS_MINIMUM: int = 0
+    PRICE_CLIPS_PER_CUT: int = 2
+    PRICE_CLIPS_CAPTIONS_PER_MINUTE: int = 1  # por minuto de corte legendado
+    PRICE_CLIPS_CUSTOM_CAPTIONS: int = 2  # adicional por corte (recurso ainda não disponível na interface)
+    PRICE_CLIPS_RESIZE_PER_CUT: int = 1  # quando o formato final difere do vídeo-fonte
+    PRICE_SUBTITLES_PER_MINUTE: int = 1
+    PRICE_SUBTITLE_TRANSLATION_PER_MINUTE: int = 1  # recurso ainda não disponível
+    # Créditos de boas-vindas (uma vez por e-mail) e validade dos créditos (0 = não expiram)
+    WELCOME_CREDITS: int = 30
+    WELCOME_CREDITS_VALID_DAYS: int = 0
+    ADDON_CREDITS_VALID_DAYS: int = 0
+    SUBSCRIPTION_CREDITS_EXPIRE_DAYS_AFTER_END: int = 0  # após o fim da assinatura; 0 = continuam válidos
+    ADDON_REQUIRES_SUBSCRIPTION: int = 1  # 1 = pacotes adicionais só para assinantes ativos
+    TARGET_MARGIN_PERCENT: int = 60  # meta de margem bruta sobre o custo direto (não é garantia)
+    REVENUE_PER_CREDIT_OVERRIDE_MILLICENTS: int = 0  # 0 = automático (menor receita efetiva por crédito)
+    PRICE_CLIP_RERENDER_TRIM: int = 1
+    # Estúdio YouTube (créditos)
+    PRICE_YT_SCRIPT: int = 1
+    PRICE_YT_SCRIPT_TOOL: int = 2
+    PRICE_YT_IDEA_ANALYSIS: int = 5
+    PRICE_YT_STYLE_ANALYSIS: int = 8
+    PRICE_YT_VOICE_PER_MINUTE: int = 2
+    PRICE_YT_IMAGE_SCENE: int = 4
+    PRICE_YT_VIDEO_SCENE: int = 30
+    PRICE_YT_RENDER_PER_MINUTE: int = 5
+    PRICE_YT_THUMBNAIL: int = 4
+    PRICE_YT_METADATA: int = 1
+
+    # Comunidade (regras configuráveis)
+    COMMUNITY_VIEW_MIN_SECONDS: float = 3.0  # tempo mínimo assistido para contar visualização
+    COMMUNITY_VIEW_MIN_RATIO: float = 0.3  # ou esta fração da duração, o que for menor
+    COMMUNITY_VIEW_WINDOW_HOURS: int = 24  # 1 visualização por usuário/post por janela
+    COMMUNITY_SHARE_WINDOW_HOURS: int = 24  # 1 compartilhamento contabilizado por usuário/post por janela
+    COMMUNITY_COMMENTS_PER_MINUTE: int = 10
+    COMMUNITY_ACTIONS_PER_MINUTE: int = 60
+    COMMUNITY_FOR_YOU_DAYS: int = 14
+    COMMUNITY_FOR_YOU_CANDIDATES: int = 500
+    COMMUNITY_FOLLOW_BOOST: float = 1.5
+
+    # Bate-papo
+    CHAT_MESSAGES_PER_MINUTE: int = 20
+    CHAT_MAX_MESSAGE_CHARS: int = 4000
+    CHAT_MAX_LINKS_PER_MESSAGE: int = 5
+    CHAT_DUPLICATE_WINDOW_SECONDS: int = 30  # mesma mensagem repetida neste intervalo é bloqueada
+    CHAT_UPLOADS_PER_MINUTE: int = 10
+    CHAT_MAX_IMAGE_MB: int = 10
+    CHAT_MAX_VIDEO_MB: int = 50
+    CHAT_MAX_ATTACHMENTS: int = 4
+    CHAT_LINK_PREVIEW_ENABLED: bool = True
+    CHAT_PRESENCE_TTL_SECONDS: int = 60  # sem heartbeat neste intervalo = offline
+    CHAT_HISTORY_PAGE: int = 50
+    # Pacotes adicionais (créditos avulsos)
+    PACKAGES_JSON: str = Field(
+        default='[{"id":"pequeno","name":"Pequeno","credits":100,"price_cents":2490,"active":true},'
+        '{"id":"medio","name":"Médio","credits":250,"price_cents":5490,"active":true},'
+        '{"id":"grande","name":"Grande","credits":600,"price_cents":11990,"active":true},'
+        '{"id":"premium","name":"Premium","credits":1500,"price_cents":24990,"active":true}]'
+    )
+    # Planos: créditos mensais acumulam enquanto a assinatura estiver ativa. "pending" = benefício ainda não disponível.
+    PLANS_JSON: str = Field(
+        default='[{"id":"creator","name":"Creator","monthly_credits":120,"price_cents":2990,"annual_price_cents":30498,"active":true,'
+        '"features":["120 créditos por mês (acumulam)","AI Clips","AI Video 3D","Roteiros, títulos e descrições com IA",'
+        '"Thumbnails com IA","Estúdio YouTube","Meus Projetos, Biblioteca e Comunidade"],"pending":["Limites de uso do AI Video 3D por plano"]},'
+        '{"id":"pro","name":"Pro","monthly_credits":300,"price_cents":5990,"annual_price_cents":61098,"active":true,"recommended":true,'
+        '"features":["300 créditos por mês (acumulam)","Tudo do Creator","Personagens personalizados","Produções em Lote do Estúdio YouTube"],'
+        '"pending":["AI Video Factory","Mais gerações simultâneas","Exportações sem marca d’água","Templates avançados"]},'
+        '{"id":"studio","name":"Studio","monthly_credits":700,"price_cents":11990,"annual_price_cents":122298,"active":true,'
+        '"features":["700 créditos por mês (acumulam)","Tudo do Pro"],'
+        '"pending":["Maior limite de gerações simultâneas","Maior armazenamento","Processamento prioritário","Recursos avançados de produção"]},'
+        '{"id":"agency","name":"Agency","monthly_credits":1600,"price_cents":24990,"annual_price_cents":254898,"active":true,'
+        '"features":["1.600 créditos por mês (acumulam)","Tudo do Studio"],'
+        '"pending":["Espaço de trabalho para equipes","Gestão de clientes","Armazenamento ampliado","Suporte prioritário","Relatórios de produção"]}]'
+    )
+    # Plano gratuito (sem cobrança): exibido na página de preços.
+    FREE_PLAN_JSON: str = Field(
+        default='{"id":"free","name":"Gratuito","monthly_credits":0,"price_cents":0,'
+        '"features":["30 créditos de boas-vindas (uma única vez)","Comunidade","AI Clips","Meus Projetos e Biblioteca"],'
+        '"pending":["Limites de geração do plano gratuito","Marca d’água nas exportações"]}'
+    )
+
+    @property
+    def docs_enabled(self) -> bool:
+        return self.DOCS_ENABLED if self.DOCS_ENABLED is not None else self.ENV != "production"
+
+    def production_errors(self) -> list[str]:
+        """Configurações inseguras que impedem a API de subir com ENV=production."""
+        if self.ENV != "production":
+            return []
+        errors = []
+        if "dev-only" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+            errors.append("SECRET_KEY deve ser aleatória e ter ao menos 32 caracteres")
+        if self.DATABASE_URL.startswith("sqlite"):
+            errors.append("DATABASE_URL deve apontar para PostgreSQL")
+        if not self.COOKIE_SECURE:
+            errors.append("COOKIE_SECURE deve ser true (HTTPS)")
+        if any(o == "*" for o in self.cors_origins) or not self.cors_origins:
+            errors.append("CORS_ORIGINS deve listar os domínios do frontend (sem *)")
+        if any(u.startswith("http://") for u in (self.API_PUBLIC_URL, self.FRONTEND_URL)):
+            errors.append("API_PUBLIC_URL e FRONTEND_URL devem usar https://")
+        if self.CELERY_TASK_ALWAYS_EAGER:
+            errors.append("CELERY_TASK_ALWAYS_EAGER deve ser false (use o worker)")
+        if self.RATE_LIMIT_ENABLED is False:
+            errors.append("RATE_LIMIT_ENABLED deve ser true")
+        if self.GOOGLE_CLIENT_ID and not self.TOKEN_ENCRYPTION_KEY:
+            errors.append("TOKEN_ENCRYPTION_KEY é obrigatória quando GOOGLE_CLIENT_ID está configurado")
+        if self.PAYMENT_PROVIDER == "asaas" and self.ASAAS_ENV == "sandbox":
+            errors.append("ASAAS_ENV=sandbox não pode receber pagamentos em produção")
+        return errors
+
+    def asaas_errors(self) -> list[str]:
+        """Configuração do Asaas inconsistente: impede o uso do gateway (nunca cai em outro ambiente)."""
+        if self.PAYMENT_PROVIDER != "asaas":
+            return []
+        errors = []
+        url = self.ASAAS_API_URL.rstrip("/")
+        if self.ASAAS_ENV == "sandbox" and url != "https://api-sandbox.asaas.com/v3":
+            errors.append("ASAAS_API_URL deve ser https://api-sandbox.asaas.com/v3 quando ASAAS_ENV=sandbox")
+        if self.ASAAS_ENV == "production" and (url != "https://api.asaas.com/v3" or not self.ASAAS_ALLOW_PRODUCTION):
+            errors.append("Pagamentos reais do Asaas não estão liberados (ASAAS_ALLOW_PRODUCTION)")
+        if not (self.ASAAS_API_KEY and self.ASAAS_API_KEY.get_secret_value().strip()):
+            errors.append("ASAAS_API_KEY não configurada")
+        tok = self.ASAAS_WEBHOOK_TOKEN.get_secret_value() if self.ASAAS_WEBHOOK_TOKEN else ""
+        if not 32 <= len(tok) <= 255:
+            errors.append("ASAAS_WEBHOOK_TOKEN deve ter entre 32 e 255 caracteres")
+        elif self.ASAAS_API_KEY and tok == self.ASAAS_API_KEY.get_secret_value():
+            errors.append("ASAAS_WEBHOOK_TOKEN não pode ser igual à chave da API")
+        return errors
+
+    def production_warnings(self) -> list[str]:
+        """Integrações sem credenciais: a API sobe, mas o recurso fica indisponível (nunca simulado)."""
+        if self.ENV != "production":
+            return []
+        warnings = []
+        if self.PAYMENT_PROVIDER == "mock":
+            warnings.append("PAYMENT_PROVIDER=mock: compras e assinaturas ficam indisponíveis em produção")
+        if self.AI_PROVIDER_MODE == "mock":
+            warnings.append("AI_PROVIDER_MODE=mock: gerações com provedores simulados ficam bloqueadas em produção")
+        if self.provider("media_import") != "ytdlp":
+            warnings.append("MEDIA_IMPORT_PROVIDER não configurado: importação por link (YouTube/Twitch) indisponível")
+        if not (self.GOOGLE_CLIENT_ID and self.GOOGLE_CLIENT_SECRET):
+            warnings.append("GOOGLE_CLIENT_ID/SECRET não configurados: conexão de canais do YouTube indisponível")
+        if not self.YOUTUBE_API_KEY:
+            warnings.append("YOUTUBE_API_KEY não configurada: Caçador de Ideias indisponível")
+        if self.STORAGE_PROVIDER == "local":
+            warnings.append("STORAGE_PROVIDER=local: use volume persistente ou configure R2")
+        return warnings
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    def provider(self, kind: str) -> str:
+        explicit = getattr(self, f"{kind.upper()}_PROVIDER")
+        if explicit:
+            return explicit
+        if self.AI_PROVIDER_MODE == "mock":
+            return "mock"
+        return {"llm": "anthropic"}.get(kind, "none")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

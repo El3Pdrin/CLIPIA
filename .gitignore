@@ -1,0 +1,35 @@
+# Variáveis de ambiente com segredos (nunca versionar)
+.env
+.env.local
+.env.*.local
+.env.*
+!.env.example
+
+# Chaves, certificados e credenciais
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+client_secret*.json
+.claude/settings.local.json
+
+# Bancos locais, mídia e logs
+*.db
+*.sqlite
+*.sqlite3
+storage/
+media/
+*.log
+
+# Dependências e artefatos de build
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.next/
+out/
+coverage/
+*.tsbuildinfo

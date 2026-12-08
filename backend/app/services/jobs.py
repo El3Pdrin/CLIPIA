@@ -1,0 +1,247 @@
+"""Ciclo de vida dos jobs de geração: criação idempotente + reserva, execução,
+captura em sucesso e reembolso automático em falha técnica."""
+import logging
+import traceback
+import uuid
+from collections.abc import Callable
+from datetime import timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import SessionLocal
+from app.core.errors import DomainError, ProviderNotConfigured, TechnicalError, UserInputError
+from app.models import GenerationJob, User, VideoProject, utcnow
+from app.services import credits
+from app.services.notifications import notify
+
+log = logging.getLogger("jobs")
+
+JOB_LABELS = {
+    "clips_import": "Download do vídeo",
+    "clips_process": "Processamento de cortes",
+    "clips_render": "Render de corte",
+    "story_script": "Roteiro da história",
+    "story_generate": "Geração da história",
+    "story_edit": "Edição da história",
+    "yt_idea_analysis": "Análise de vídeo de referência",
+    "yt_style_analysis": "Análise de referência de estilo",
+    "yt_script": "Roteiro do vídeo",
+    "yt_script_tool": "Ferramenta de roteiro",
+    "yt_produce": "Produção do vídeo",
+    "yt_scene_image": "Regeneração de cena",
+    "yt_thumbnail": "Thumbnails",
+    "yt_metadata": "Títulos, descrição e tags",
+    "yt_auto": "Produção automática do vídeo",
+}
+
+
+def add_log(job: GenerationJob, stage: str, message: str, level: str = "info", **data) -> None:
+    entry = {"ts": utcnow().isoformat(), "stage": stage, "level": level, "message": message}
+    if data:
+        entry["data"] = data
+    job.logs = [*(job.logs or []), entry]
+
+
+def set_stage(db: Session, job: GenerationJob, stage: str, progress: int, message: str | None = None, **data) -> None:
+    job.stage = stage
+    job.progress = max(0, min(99, progress))
+    add_log(job, stage, message or stage, **data)
+    db.commit()
+
+
+def create_job(db: Session, *, user: User, project: VideoProject | None, type_: str, cost: int, params: dict,
+               idem_key: str, is_mock: bool = False) -> tuple[GenerationJob, bool]:
+    """Cria o job e reserva créditos na MESMA transação. Retorna (job, criado_agora)."""
+    if is_mock and get_settings().ENV == "production":
+        # Nunca cobrar créditos por conteúdo simulado em produção.
+        raise ProviderNotConfigured("Geração indisponível no momento: provedores de IA aguardando configuração")
+    key = (idem_key or str(uuid.uuid4()))[:100]
+    existing = db.scalar(select(GenerationJob).where(GenerationJob.user_id == user.id, GenerationJob.idempotency_key == key))
+    if existing:
+        return existing, False
+    job = GenerationJob(
+        user_id=user.id, project_id=project.id if project else None, type=type_, cost_credits=cost,
+        idempotency_key=key, params=params, is_mock=is_mock, logs=[],
+    )
+    db.add(job)
+    try:
+        db.flush()
+        if cost > 0:
+            credits.reserve(db, user_id=user.id, job_id=job.id, amount=cost, description=JOB_LABELS.get(type_, type_))
+        add_log(job, "queued", "Job criado" + (f"; {cost} créditos reservados" if cost else ""))
+        if project:
+            project.status = "processing"
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(GenerationJob).where(GenerationJob.user_id == user.id, GenerationJob.idempotency_key == key))
+        if existing:
+            return existing, False
+        raise
+    except Exception:
+        db.rollback()
+        raise
+    return job, True
+
+
+def enqueue(job_id) -> None:
+    if get_settings().CELERY_TASK_ALWAYS_EAGER:
+        run_job(str(job_id))
+        return
+    from app.workers.tasks import run_job_task
+
+    run_job_task.apply_async(args=[str(job_id)])
+
+
+def _handlers() -> dict[str, Callable]:
+    from app.services import clips, media_import, stories, youtube_ideas, youtube_production, youtube_styles
+
+    return {
+        "clips_import": media_import.handle_import,
+        "clips_process": clips.handle_process,
+        "clips_render": clips.handle_render,
+        "story_script": stories.handle_script,
+        "story_generate": stories.handle_generate,
+        "story_edit": stories.handle_edit,
+        "yt_idea_analysis": youtube_ideas.handle_analysis,
+        "yt_style_analysis": youtube_styles.handle_analysis,
+        "yt_script": youtube_production.handle_script,
+        "yt_script_tool": youtube_production.handle_tool,
+        "yt_produce": youtube_production.handle_produce,
+        "yt_scene_image": youtube_production.handle_scene_image,
+        "yt_thumbnail": youtube_production.handle_thumbnail,
+        "yt_metadata": youtube_production.handle_metadata,
+        "yt_auto": youtube_production.handle_auto,
+    }
+
+
+def _job_link(job: GenerationJob) -> str | None:
+    if not job.project_id:
+        return None
+    if job.type.startswith("yt_"):
+        return f"/app/youtube/produzir/{job.project_id}"
+    return f"/app/projetos/{job.project_id}"
+
+
+def fail_job(db: Session, job: GenerationJob, *, code: str, message: str, technical: bool) -> None:
+    """Marca falha. Técnica => reembolso 100% (idempotente). Usuário => sem reembolso."""
+    job.status = "failed"
+    job.finished_at = utcnow()
+    job.error_code = code
+    job.error_message = message[:2000]
+    job.failure_kind = "technical" if technical else "user"
+    project = db.get(VideoProject, job.project_id) if job.project_id else None
+    if project and job.type.startswith("yt_"):
+        # Estúdio YouTube: a falha de uma etapa não invalida a produção; volta ao estado anterior
+        prev = (job.params or {}).get("prev_status")
+        project.status = prev if prev and prev != "processing" else "draft"
+    elif project and job.type == "clips_import":
+        # importação falha não afeta o projeto: volta ao estado anterior (com ou sem vídeo já enviado)
+        project.status = "uploaded" if (project.settings or {}).get("source_asset_id") else "draft"
+    elif project:
+        project.status = "failed" if project.status == "processing" else project.status
+    if job.type == "yt_style_analysis":
+        from app.services import youtube_styles
+
+        youtube_styles.mark_failed(db, (job.params or {}).get("style_id"))
+    label = JOB_LABELS.get(job.type, job.type)
+    if technical:
+        refunded = credits.refund(db, job_id=job.id, reason=f"falha técnica ({code})")
+        if refunded:
+            job.refund_status = "refunded"
+            add_log(job, "refund", f"Reembolso automático de {job.cost_credits} créditos")
+        notify(db, job.user_id, "job_failed", f"{label} falhou",
+               "Houve uma falha técnica. " + ("Seus créditos foram devolvidos integralmente." if refunded else ""),
+               _job_link(job), dedupe_key=f"job_failed:{job.id}")
+    else:
+        if credits.capture(db, job_id=job.id):
+            job.refund_status = "denied"
+        notify(db, job.user_id, "job_failed", f"{label} não concluído", message[:300],
+               _job_link(job), dedupe_key=f"job_failed:{job.id}")
+
+
+def run_job(job_id: str) -> None:
+    db = SessionLocal()
+    try:
+        jid = uuid.UUID(str(job_id))
+        claimed = db.execute(
+            update(GenerationJob)
+            .where(GenerationJob.id == jid, GenerationJob.status == "queued")
+            .values(status="running", started_at=utcnow(), stage="starting")
+        ).rowcount
+        db.commit()
+        if not claimed:
+            return  # já executado / em execução: nunca roda (nem cobra) duas vezes
+        job = db.get(GenerationJob, jid)
+        handler = _handlers()[job.type]
+        try:
+            handler(db, job)
+            db.refresh(job)
+            final = (job.result or {}).get("final_credits")
+            final = int(final) if isinstance(final, (int, float)) and final >= 0 else None
+            credits.capture(db, job_id=job.id, final_amount=final)
+            if final is not None and final < job.cost_credits:
+                add_log(job, "settle", f"Consumo final {final} de {job.cost_credits} reservados; {job.cost_credits - final} devolvidos")
+                job.cost_credits = final
+            job.status = "succeeded"
+            job.progress = 100
+            job.stage = "done"
+            job.finished_at = utcnow()
+            add_log(job, "done", "Concluído")
+            if job.type not in ("story_script", "yt_idea_analysis", "yt_style_analysis", "yt_script", "yt_script_tool",
+                                "yt_scene_image", "yt_thumbnail", "yt_metadata") and not (job.params or {}).get("batch_item_id"):
+                notify(db, job.user_id, "job_succeeded", f"{JOB_LABELS.get(job.type, job.type)} concluído",
+                       "Seu conteúdo está pronto.", _job_link(job),
+                       dedupe_key=f"job_succeeded:{job.id}")
+            db.commit()
+        except (UserInputError, DomainError) as e:
+            db.rollback()
+            job = db.get(GenerationJob, jid)
+            add_log(job, job.stage, e.message, level="error")
+            fail_job(db, job, code=e.code, message=e.message, technical=False)
+            db.commit()
+        except TechnicalError as e:
+            db.rollback()
+            job = db.get(GenerationJob, jid)
+            add_log(job, e.stage or job.stage, e.message, level="error", provider=e.provider)
+            fail_job(db, job, code=e.code, message=e.message, technical=True)
+            db.commit()
+        except Exception as e:  # erro inesperado do sistema = falha técnica
+            log.exception("job %s falhou", job_id)
+            db.rollback()
+            job = db.get(GenerationJob, jid)
+            add_log(job, job.stage, f"Erro interno: {type(e).__name__}", level="error", trace=traceback.format_exc()[-1500:])
+            fail_job(db, job, code="internal_error", message="Erro interno no processamento", technical=True)
+            db.commit()
+    finally:
+        db.close()
+        _batch_hook(job_id)
+
+
+def _batch_hook(job_id) -> None:
+    """Produções em lote: atualiza o item do lote e libera o próximo (uma falha nunca interrompe os demais)."""
+    try:
+        from app.services import youtube_batch
+
+        youtube_batch.on_job_finished(job_id)
+    except Exception:  # noqa: BLE001 - o lote se recupera pela tarefa periódica
+        log.exception("Falha ao atualizar lote após o job %s", job_id)
+
+
+def reap_stale_jobs(max_hours: int = 6) -> int:
+    """Jobs presos em execução são marcados como falha técnica (com reembolso)."""
+    db = SessionLocal()
+    n = 0
+    try:
+        limit = utcnow() - timedelta(hours=max_hours)
+        for job in db.scalars(select(GenerationJob).where(GenerationJob.status == "running", GenerationJob.started_at < limit)):
+            add_log(job, "timeout", "Job excedeu o tempo máximo", level="error")
+            fail_job(db, job, code="timeout", message="Tempo máximo de processamento excedido", technical=True)
+            n += 1
+        db.commit()
+    finally:
+        db.close()
+    return n

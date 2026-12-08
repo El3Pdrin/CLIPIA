@@ -1,0 +1,125 @@
+"use client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import type { BillingCycle, BillingProfile, FreePlan, PayMethod, Package, Page, Payment, Plan, Pricing, Subscription, Transaction, Wallet } from "@/lib/types";
+
+export function usePackages() {
+  return useQuery({ queryKey: ["packages"], queryFn: () => api<Package[]>("/credits/packages"), staleTime: 5 * 60_000 });
+}
+
+export function usePricing() {
+  return useQuery({ queryKey: ["pricing"], queryFn: () => api<Pricing>("/credits/pricing"), staleTime: 5 * 60_000 });
+}
+
+export function useWallet() {
+  return useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/credits/wallet") });
+}
+
+export type TxFilter = { kind?: "entradas" | "consumo" | "estornos"; tool?: "clipes" | "video_3d" | "youtube" };
+
+export function useTransactions(limit = 50, offset = 0, filter: TxFilter = {}) {
+  return useQuery({
+    queryKey: ["transactions", limit, offset, filter],
+    queryFn: () => api<Page<Transaction>>("/credits/transactions", { query: { limit, offset, ...filter } }),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function usePlans() {
+  return useQuery({ queryKey: ["plans"], queryFn: () => api<Plan[]>("/subscriptions/plans"), staleTime: 5 * 60_000 });
+}
+
+/** Assinatura única. Enquanto aguarda confirmação do provedor, consulta a cada 5 s. */
+export function useSubscription() {
+  return useQuery({
+    queryKey: ["subscription"],
+    queryFn: () => api<{ subscription: Subscription | null }>("/subscriptions/me").then((r) => r.subscription),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 5000 : false),
+  });
+}
+
+function useSubscriptionMutation<V>(fn: (v: V) => Promise<{ subscription: Subscription | null }>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (r) => {
+      qc.setQueryData(["subscription"], r.subscription);
+      invalidateBalance(qc);
+    },
+  });
+}
+
+export function useFreePlan() {
+  return useQuery({ queryKey: ["free-plan"], queryFn: () => api<FreePlan>("/subscriptions/free-plan"), staleTime: 5 * 60_000 });
+}
+
+export function useSubscribe() {
+  return useSubscriptionMutation((v: string | { plan_id: string; billing_cycle: BillingCycle; method?: PayMethod; cpf_cnpj?: string }) =>
+    api<{ subscription: Subscription }>("/subscriptions", {
+      method: "POST",
+      body: typeof v === "string" ? { plan_id: v, billing_cycle: "monthly" } : v,
+    }),
+  );
+}
+
+export function useChangePlan() {
+  return useSubscriptionMutation((plan_id: string) =>
+    api<{ subscription: Subscription }>("/subscriptions/change-plan", { method: "POST", body: { plan_id } }),
+  );
+}
+
+export function useCancelSubscription() {
+  return useSubscriptionMutation(() => api<{ subscription: Subscription }>("/subscriptions/cancel", { method: "POST" }));
+}
+
+export function useMockSubscriptionCharge() {
+  return useSubscriptionMutation(() => api<{ subscription: Subscription }>("/subscriptions/mock-charge", { method: "POST" }));
+}
+
+export function usePayments() {
+  return useQuery({ queryKey: ["payments"], queryFn: () => api<Payment[]>("/payments") });
+}
+
+export function usePayment(id: string | null) {
+  return useQuery({
+    queryKey: ["payment", id],
+    queryFn: () => api<Payment>(`/payments/${id}`),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data && q.state.data.status !== "pending" ? false : 4000),
+  });
+}
+
+export function useBillingProfile() {
+  return useQuery({ queryKey: ["billing-profile"], queryFn: () => api<BillingProfile>("/payments/billing-profile") });
+}
+
+export function useCheckout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { package_id: string; method: PayMethod; idempotencyKey: string; cpf_cnpj?: string }) =>
+      api<Payment>("/payments/checkout", {
+        method: "POST",
+        body: { package_id: v.package_id, method: v.method, ...(v.cpf_cnpj ? { cpf_cnpj: v.cpf_cnpj } : {}) },
+        idempotencyKey: v.idempotencyKey,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["billing-profile"] }),
+  });
+}
+
+export function useMockApprove() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<Payment>(`/payments/${id}/mock-approve`, { method: "POST" }),
+    onSuccess: (p) => {
+      qc.setQueryData(["payment", p.id], p);
+      invalidateBalance(qc);
+    },
+  });
+}
+
+export function invalidateBalance(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ["me"] });
+  qc.invalidateQueries({ queryKey: ["wallet"] });
+  qc.invalidateQueries({ queryKey: ["transactions"] });
+  qc.invalidateQueries({ queryKey: ["payments"] });
+}

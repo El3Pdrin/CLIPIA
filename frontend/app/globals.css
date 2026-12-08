@@ -1,0 +1,180 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #09090f;
+  --color-bg2: #101019;
+  --color-card: #171522;
+  --color-card-2: #1d1a2a;
+  --color-line: #292536;
+  --color-brand: #8b5cf6;
+  --color-brand-2: #c084fc;
+  --color-brand-light: #a78bfa;
+  --color-fg: #f8fafc;
+  --color-fg-muted: #9895a8;
+  --font-sans: var(--font-inter), "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    -webkit-font-smoothing: antialiased;
+  }
+  * {
+    border-color: var(--color-line);
+  }
+  :focus-visible {
+    outline-color: var(--color-brand-light);
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-brand) 50%, transparent);
+  }
+}
+
+@utility glow {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-brand) 30%, transparent),
+    0 20px 60px -20px color-mix(in oklab, var(--color-brand) 60%, transparent);
+}
+
+@utility text-gradient {
+  background: linear-gradient(90deg, #f8fafc 0%, #a78bfa 50%, #c084fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility bg-grid {
+  background-image: linear-gradient(to right, rgb(255 255 255 / 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* ---------------------------------------------------------------- motion
+   Sistema de animações: só transform/opacity, curtas, sem atrasar ações. Tudo é desligado com prefers-reduced-motion. */
+@theme {
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 420ms;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes scale-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
+}
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@keyframes slide-out-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+@keyframes shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes progress-indeterminate {
+  0% { transform: translateX(-100%) scaleX(0.4); }
+  100% { transform: translateX(250%) scaleX(0.4); }
+}
+@keyframes pulse-ring {
+  0% { opacity: 0.7; transform: scale(0.8); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+
+@utility animate-in {
+  animation: fade-in var(--duration-fast) ease-out;
+}
+@utility animate-fade-up {
+  animation: fade-up var(--duration-slow) var(--ease-out-soft) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@utility animate-scale-in {
+  animation: scale-in var(--duration-base) var(--ease-out-soft) backwards;
+}
+@utility animate-pop {
+  animation: pop 360ms var(--ease-spring);
+}
+@utility animate-toast-in {
+  animation: toast-in var(--duration-base) var(--ease-out-soft) backwards;
+}
+/* Cartões interativos: elevação sutil no hover e retorno no clique. */
+@utility lift {
+  transition: transform var(--duration-base) var(--ease-out-soft), box-shadow var(--duration-base) var(--ease-out-soft),
+    border-color var(--duration-base) ease;
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 18px 40px -22px color-mix(in oklab, var(--color-brand) 55%, transparent);
+    border-color: color-mix(in oklab, var(--color-brand) 45%, var(--color-line));
+  }
+  &:active {
+    transform: translateY(0) scale(0.995);
+  }
+}
+/* Indicador de atividade sem valor (não representa porcentagem). */
+@utility progress-indeterminate {
+  animation: progress-indeterminate 1.4s var(--ease-out-soft) infinite;
+}
+@utility shimmer {
+  position: relative;
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.06), transparent);
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+}
+
+/* Radix: abertura e fechamento animados de modais, gavetas e menus. */
+.dialog-overlay[data-state="open"] { animation: fade-in var(--duration-base) ease-out; }
+.dialog-overlay[data-state="closed"] { animation: fade-out var(--duration-fast) ease-in; }
+.dialog-center[data-state="open"] { animation: scale-in var(--duration-base) var(--ease-out-soft); }
+.dialog-center[data-state="closed"] { animation: scale-out var(--duration-fast) ease-in; }
+.dialog-left[data-state="open"] { animation: slide-in-left var(--duration-slow) var(--ease-out-soft); }
+.dialog-left[data-state="closed"] { animation: slide-out-left var(--duration-base) ease-in; }
+.menu-content[data-state="open"] { animation: scale-in var(--duration-fast) var(--ease-out-soft); transform-origin: var(--radix-dropdown-menu-content-transform-origin); }
+.menu-content[data-state="closed"] { animation: scale-out 100ms ease-in; transform-origin: var(--radix-dropdown-menu-content-transform-origin); }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

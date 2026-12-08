@@ -1,0 +1,183 @@
+"""PaymentProvider: Asaas (API v3 oficial). Somente o backend acessa a API.
+
+Referências (documentação oficial https://docs.asaas.com):
+- Autenticação: header `access_token` + `User-Agent` (obrigatório em contas criadas a partir de 13/06/2024).
+- Clientes: POST /v3/customers (name, cpfCnpj obrigatórios); GET /v3/customers?externalReference=... evita duplicar.
+- Cobranças: POST /v3/payments (customer, billingType PIX|CREDIT_CARD|BOLETO, value, dueDate, externalReference);
+  GET /v3/payments/{id}; Pix: GET /v3/payments/{id}/pixQrCode (payload, encodedImage). Cartão e boleto são pagos
+  na página do Asaas (invoiceUrl / bankSlipUrl): dados de cartão nunca passam pelo CLIPIA.
+- Assinaturas: POST /v3/subscriptions (cycle MONTHLY|YEARLY, nextDueDate, externalReference);
+  PUT /v3/subscriptions/{id} (value, updatePendingPayments); DELETE /v3/subscriptions/{id};
+  GET /v3/subscriptions/{id}/payments. Cobranças de assinatura trazem o campo `subscription`.
+- Webhooks: token enviado no header `asaas-access-token`; entrega "ao menos uma vez" (deduplicar pelo id do evento).
+- Status: CONFIRMED (pago, saldo ainda não disponível) e RECEIVED (recebido) = pago.
+- Sandbox: POST /v3/sandbox/payment/{id}/confirm simula a confirmação (somente ASAAS_ENV=sandbox).
+"""
+import hmac
+from datetime import timedelta
+
+import httpx
+
+from app.core.config import get_settings
+from app.core.errors import ProviderError, ProviderNotConfigured
+from app.models import utcnow
+from app.providers.base import PaymentProvider
+
+BILLING_TYPES = {"pix": "PIX", "card": "CREDIT_CARD", "boleto": "BOLETO"}
+PAID = {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}
+REVERSED = {"REFUNDED", "REFUND_REQUESTED", "REFUND_IN_PROGRESS", "CHARGEBACK_REQUESTED", "CHARGEBACK_DISPUTE",
+            "AWAITING_CHARGEBACK_REVERSAL"}
+UNPAID = {"OVERDUE"}
+
+
+def normalize_status(raw: str | None, deleted: bool = False) -> str:
+    """Status do Asaas → status interno (approved | pending | rejected | refunded)."""
+    st = str(raw or "").upper()
+    if st in REVERSED:
+        return "refunded"
+    if st in PAID:
+        return "approved"
+    if deleted or st in UNPAID:
+        return "rejected"
+    return "pending"
+
+
+def _value(cents: int) -> float:
+    return round(cents / 100, 2)
+
+
+class AsaasProvider(PaymentProvider):
+    name = "asaas"
+    needs_customer = True
+    transport: httpx.BaseTransport | None = None  # testes: httpx.MockTransport (nenhuma chamada real)
+
+    def __init__(self):
+        s = get_settings()
+        self.is_test = s.ASAAS_ENV == "sandbox"
+
+    def configured(self) -> bool:
+        return not get_settings().asaas_errors()
+
+    def _http(self) -> httpx.Client:
+        s = get_settings()
+        errors = s.asaas_errors()
+        if errors:
+            raise ProviderNotConfigured("Pagamentos aguardando configuração do Asaas")
+        return httpx.Client(
+            base_url=s.ASAAS_API_URL.rstrip("/"), timeout=30, transport=self.transport,
+            headers={"access_token": s.ASAAS_API_KEY.get_secret_value(), "User-Agent": s.ASAAS_USER_AGENT,
+                     "Accept": "application/json", "Content-Type": "application/json"},
+        )
+
+    def _call(self, method: str, path: str, error: str, **kw) -> dict:
+        try:
+            with self._http() as c:
+                r = c.request(method, path, **kw)
+                r.raise_for_status()
+                return r.json() if r.content else {}
+        except httpx.HTTPStatusError as e:
+            code = None
+            try:
+                code = "; ".join(f'{x.get("code")}: {x.get("description")}' for x in (e.response.json().get("errors") or []))[:300]
+            except Exception:  # resposta sem JSON: só o status HTTP (nunca a chave nem o corpo enviado)
+                pass
+            raise ProviderError(f"{error} (Asaas HTTP {e.response.status_code}{' ' + code if code else ''})",
+                                provider=self.name) from e
+        except httpx.HTTPError as e:
+            raise ProviderError(f"{error} (Asaas indisponível)", provider=self.name) from e
+
+    # ---------- clientes
+    def find_or_create_customer(self, *, user_id: str, name: str, email: str, cpf_cnpj: str | None) -> str:
+        found = self._call("GET", "/customers", "Falha ao consultar cliente no Asaas",
+                           params={"externalReference": user_id, "limit": 1})
+        for c in found.get("data") or []:
+            if not c.get("deleted"):
+                return str(c["id"])
+        if not cpf_cnpj:
+            raise ProviderError("CPF ou CNPJ obrigatório para o primeiro pagamento", provider=self.name)
+        d = self._call("POST", "/customers", "Falha ao cadastrar cliente no Asaas",
+                       json={"name": name[:100], "cpfCnpj": cpf_cnpj, "email": email, "externalReference": user_id})
+        return str(d["id"])
+
+    # ---------- cobranças avulsas (pacotes adicionais)
+    def create_checkout(self, *, payment, package, payer_email, customer_id: str | None = None, method: str = "pix"):
+        billing = BILLING_TYPES[method]
+        due = (utcnow() + timedelta(days=3 if method == "boleto" else 1)).date().isoformat()
+        d = self._call("POST", "/payments", "Falha ao criar cobrança no Asaas", json={
+            "customer": customer_id, "billingType": billing, "value": _value(payment.amount_cents), "dueDate": due,
+            "description": f"{get_settings().BRAND_NAME} - {package['name']} ({package['credits']} créditos)"[:500],
+            "externalReference": str(payment.id),
+        })
+        out = {"provider_payment_id": str(d["id"]), "provider_status": d.get("status"), "checkout_url": d.get("invoiceUrl"),
+               "bank_slip_url": d.get("bankSlipUrl")}
+        if billing == "PIX":
+            q = self._call("GET", f"/payments/{d['id']}/pixQrCode", "Falha ao gerar o QR Code Pix no Asaas")
+            out["pix_qr_code"], out["pix_qr_code_base64"] = q.get("payload"), q.get("encodedImage")
+        return out
+
+    def get_payment(self, provider_payment_id):
+        d = self._call("GET", f"/payments/{provider_payment_id}", "Falha ao consultar pagamento no Asaas")
+        return {
+            "id": str(d.get("id")),
+            "status": normalize_status(d.get("status"), bool(d.get("deleted"))),
+            "provider_status": d.get("status"),
+            "external_reference": d.get("externalReference"),
+            "transaction_amount": d.get("value"),
+            "subscription_id": d.get("subscription"),
+        }
+
+    def verify_webhook(self, *, headers, query):
+        tok = get_settings().ASAAS_WEBHOOK_TOKEN
+        expected = tok.get_secret_value() if tok else ""
+        got = {k.lower(): v for k, v in headers.items()}.get("asaas-access-token", "")
+        return bool(expected) and len(expected) >= 32 and hmac.compare_digest(expected.encode(), str(got).encode())
+
+    # ---------- assinaturas
+    def create_subscription(self, *, subscription, plan, payer_email, amount_cents=None, frequency_months=1,
+                            customer_id: str | None = None, method: str = "card"):
+        s = get_settings()
+        amount = amount_cents if amount_cents is not None else plan["price_cents"]
+        cycle = "YEARLY" if frequency_months == 12 else "MONTHLY"
+        d = self._call("POST", "/subscriptions", "Falha ao criar assinatura no Asaas", json={
+            "customer": customer_id, "billingType": BILLING_TYPES[method], "value": _value(amount),
+            "nextDueDate": utcnow().date().isoformat(), "cycle": cycle,
+            "description": f"{s.BRAND_NAME} - Plano {plan['name']} {'anual' if cycle == 'YEARLY' else 'mensal'} "
+                           f"({plan['monthly_credits']} créditos/mês)"[:500],
+            "externalReference": str(subscription.id),
+        })
+        first = self.first_subscription_payment(str(d["id"]))
+        return {"provider_subscription_id": str(d["id"]), "provider_status": d.get("status"),
+                "checkout_url": (first or {}).get("invoiceUrl"), "first_payment_id": (first or {}).get("id")}
+
+    def first_subscription_payment(self, provider_subscription_id: str) -> dict | None:
+        d = self._call("GET", f"/subscriptions/{provider_subscription_id}/payments", "Falha ao consultar cobranças da assinatura")
+        items = [p for p in d.get("data") or [] if not p.get("deleted")]
+        pending = [p for p in items if normalize_status(p.get("status")) == "pending"]
+        return (pending or items or [None])[0]
+
+    def update_subscription_amount(self, provider_subscription_id, amount_cents, reason):
+        # updatePendingPayments: a próxima cobrança já gerada (ainda não paga) também passa a ter o novo valor.
+        self._call("PUT", f"/subscriptions/{provider_subscription_id}", "Falha ao alterar o plano no Asaas",
+                   json={"value": _value(amount_cents), "description": reason[:500], "updatePendingPayments": True})
+
+    def get_subscription(self, provider_subscription_id):
+        d = self._call("GET", f"/subscriptions/{provider_subscription_id}", "Falha ao consultar assinatura no Asaas")
+        st = str(d.get("status") or "").upper()
+        # A ativação acontece somente na primeira cobrança paga (apply_charge), nunca pelo status da assinatura.
+        status = "cancelled" if d.get("deleted") or st in ("INACTIVE", "EXPIRED") else "pending"
+        return {"id": str(d.get("id")), "status": status, "provider_status": st, "external_reference": d.get("externalReference"),
+                "next_payment_date": d.get("nextDueDate")}
+
+    def cancel_subscription(self, provider_subscription_id):
+        self._call("DELETE", f"/subscriptions/{provider_subscription_id}", "Falha ao cancelar assinatura no Asaas")
+
+    def get_subscription_charge(self, charge_id):
+        info = self.get_payment(charge_id)
+        return {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
+                "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"]}
+
+    # ---------- somente Sandbox
+    def sandbox_confirm(self, provider_payment_id: str) -> None:
+        if not self.is_test:
+            raise ProviderError("Simulação disponível somente no Sandbox", provider=self.name)
+        self._call("POST", f"/sandbox/payment/{provider_payment_id}/confirm", "Falha ao simular pagamento no Sandbox")
