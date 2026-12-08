@@ -6,7 +6,8 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.core.errors import ProviderError
 from app.core.db import SessionLocal
 from app.models import BillingCustomer, Payment, Subscription, WebhookEvent
 from app.providers import registry
@@ -248,3 +249,29 @@ def test_sandbox_never_accepts_payments_in_production(client, asaas, monkeypatch
     assert r.status_code == 503 and not asaas.calls
     with SessionLocal() as db:
         assert db.query(Subscription).count() == 1  # só a assinatura de teste da fixture
+
+
+def test_isolation_settings_ignore_env_files_and_use_fake_sandbox_key():
+    s = get_settings()
+    assert s.ENV == "test" and s.ASAAS_ENV == "sandbox" and not s.ASAAS_ALLOW_PRODUCTION
+    assert s.ASAAS_API_KEY.get_secret_value().startswith("$aact_hmlg_chave_falsa")
+    assert Settings.model_config["env_file"]  # o .env.local existe para dev, mas é ignorado com ENV=test
+
+
+def test_isolation_real_asaas_api_is_blocked_without_mock(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "PAYMENT_PROVIDER", "asaas")
+    monkeypatch.setattr(AsaasProvider, "transport", None)
+    with pytest.raises(ProviderError):
+        AsaasProvider()._call("GET", "/finance/balance", "x")
+    with pytest.raises(RuntimeError):  # mesmo fora do provider, a rede externa está bloqueada
+        httpx.get("https://api-sandbox.asaas.com/v3/finance/balance")
+
+
+def test_isolation_mixed_environments_fail_safe():
+    base = dict(_env_file=None, PAYMENT_PROVIDER="asaas", ASAAS_WEBHOOK_TOKEN="w" * 40)
+    assert any("produção" in e for e in Settings(**base, ASAAS_API_KEY="$aact_prod_x").asaas_errors())
+    assert any("Sandbox" in e for e in Settings(**base, ASAAS_ENV="production", ASAAS_ALLOW_PRODUCTION=True,
+               ASAAS_API_URL="https://api.asaas.com/v3", ASAAS_API_KEY="$aact_hmlg_x").asaas_errors())
+    assert any("Testes" in e for e in Settings(**base, ENV="test", ASAAS_ENV="production",
+               ASAAS_API_KEY="$aact_prod_x").asaas_errors())

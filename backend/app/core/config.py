@@ -1,4 +1,5 @@
 """Configuração central. Todos os segredos vêm exclusivamente de variáveis de ambiente."""
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -229,6 +230,15 @@ class Settings(BaseSettings):
             return []
         errors = []
         url = self.ASAAS_API_URL.rstrip("/")
+        key = self.ASAAS_API_KEY.get_secret_value().strip() if self.ASAAS_API_KEY else ""
+        # Ambiente de testes nunca aponta para o Asaas de produção.
+        if self.ENV == "test" and self.ASAAS_ENV != "sandbox":
+            errors.append("Testes automatizados só podem usar ASAAS_ENV=sandbox")
+        # Mistura de chave e ambiente (prefixos oficiais: $aact_hmlg_ Sandbox, $aact_prod_ produção).
+        if self.ASAAS_ENV == "sandbox" and key.startswith("$aact_prod_"):
+            errors.append("Chave de produção do Asaas configurada com ASAAS_ENV=sandbox")
+        if self.ASAAS_ENV == "production" and key.startswith("$aact_hmlg_"):
+            errors.append("Chave Sandbox do Asaas configurada com ASAAS_ENV=production")
         if self.ASAAS_ENV == "sandbox" and url != "https://api-sandbox.asaas.com/v3":
             errors.append("ASAAS_API_URL deve ser https://api-sandbox.asaas.com/v3 quando ASAAS_ENV=sandbox")
         if self.ASAAS_ENV == "production" and (url != "https://api.asaas.com/v3" or not self.ASAAS_ALLOW_PRODUCTION):
@@ -276,4 +286,8 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
+    # ENV=test definido no processo (tests/conftest.py): ignora .env e .env.local, para que nenhuma
+    # credencial real do desenvolvedor chegue aos testes automatizados.
+    if os.environ.get("ENV") == "test":
+        return Settings(_env_file=None)
     return Settings()

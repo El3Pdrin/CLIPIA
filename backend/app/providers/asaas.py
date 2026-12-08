@@ -63,6 +63,9 @@ class AsaasProvider(PaymentProvider):
         errors = s.asaas_errors()
         if errors:
             raise ProviderNotConfigured("Pagamentos aguardando configuração do Asaas")
+        if s.ENV == "test" and self.transport is None:
+            # Testes automatizados nunca falam com o Asaas real: exigem a API simulada (transport).
+            raise ProviderError("API real do Asaas bloqueada no ambiente de testes", provider=self.name)
         return httpx.Client(
             base_url=s.ASAAS_API_URL.rstrip("/"), timeout=30, transport=self.transport,
             headers={"access_token": s.ASAAS_API_KEY.get_secret_value(), "User-Agent": s.ASAAS_USER_AGENT,

@@ -16,6 +16,13 @@ os.environ.update({
     "STORAGE_LOCAL_DIR": f"{_tmp}/storage",
     "WORK_DIR": f"{_tmp}/work",
     "SECRET_KEY": "test-secret-key-with-enough-length-123456",
+    # Asaas: só valores falsos de Sandbox; .env/.env.local são ignorados quando ENV=test (config.get_settings).
+    "ASAAS_API_KEY": "$aact_hmlg_chave_falsa_de_teste",
+    "ASAAS_API_URL": "https://api-sandbox.asaas.com/v3",
+    "ASAAS_ENV": "sandbox",
+    "ASAAS_ALLOW_PRODUCTION": "false",
+    "ASAAS_WEBHOOK_TOKEN": "token-falso-de-webhook-somente-para-testes-0001",
+    "MERCADOPAGO_ACCESS_TOKEN": "",
 })
 
 import pytest  # noqa: E402
@@ -26,6 +33,40 @@ from app.core.security import create_access_token, hash_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User, UserProfile  # noqa: E402
 from app.services import credits  # noqa: E402
+
+
+def _block_network():
+    """Bloqueio central de rede externa: nenhum teste alcança APIs reais (Asaas, Mercado Pago, IA...).
+    Só a API simulada (httpx.MockTransport) e conexões locais (127.0.0.1/::1) passam."""
+    import socket
+
+    import httpx
+
+    def denied(*_a, **_k):
+        raise RuntimeError("Acesso à rede externa bloqueado nos testes: use httpx.MockTransport")
+
+    httpx.HTTPTransport.handle_request = denied
+    httpx.AsyncHTTPTransport.handle_async_request = denied
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+    local = {"127.0.0.1", "::1", "localhost"}
+
+    def is_local(sock, address):
+        return sock.family == getattr(socket, "AF_UNIX", None) or (isinstance(address, tuple) and address[0] in local)
+
+    def guarded(sock, address):
+        if not is_local(sock, address):
+            denied()
+        return connect(sock, address)
+
+    def guarded_ex(sock, address):
+        if not is_local(sock, address):
+            denied()
+        return connect_ex(sock, address)
+
+    socket.socket.connect, socket.socket.connect_ex = guarded, guarded_ex
+
+
+_block_network()
 
 
 @pytest.fixture(autouse=True)
