@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     REVENUE_PER_CREDIT_OVERRIDE_MILLICENTS: int = 0  # 0 = automático (menor receita efetiva por crédito)
     PRICE_CLIP_RERENDER_TRIM: int = 1
     # Estúdio YouTube (créditos)
-    PRICE_YT_SCRIPT: int = 1
+    PRICE_YT_SCRIPT: int = 10
     PRICE_YT_SCRIPT_TOOL: int = 2
     PRICE_YT_IDEA_ANALYSIS: int = 5
     PRICE_YT_STYLE_ANALYSIS: int = 8
@@ -148,7 +148,7 @@ class Settings(BaseSettings):
     PRICE_YT_VIDEO_SCENE: int = 30
     PRICE_YT_RENDER_PER_MINUTE: int = 5
     PRICE_YT_THUMBNAIL: int = 4
-    PRICE_YT_METADATA: int = 1
+    PRICE_YT_METADATA: int = 3
 
     # Comunidade (regras configuráveis)
     COMMUNITY_VIEW_MIN_SECONDS: float = 3.0  # tempo mínimo assistido para contar visualização

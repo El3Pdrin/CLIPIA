@@ -202,7 +202,7 @@ def test_factory_quote_reuses_existing_steps(client):
     r = client.post(f"{API}/credits/factory-quote", headers=h, json={"steps": [
         {"key": "script"}, {"key": "metadata", "reuse": True}, {"key": "thumbnail", "quantity": 1},
         {"key": "narration", "minutes": 2.5}, {"key": "subtitles", "minutes": 3}]}).json()
-    assert [i["credits"] for i in r["items"]] == [1, 0, 4, 6, 3] and r["total"] == 14
+    assert [i["credits"] for i in r["items"]] == [10, 0, 4, 6, 3] and r["total"] == 23
     assert _wallet(client, h)["balance"] == 0  # orçamento não cobra
     assert client.post(f"{API}/credits/factory-quote", headers=h, json={"steps": [{"key": "hack"}]}).status_code == 422
 
