@@ -149,7 +149,13 @@ export interface Subscription {
   started_at: string | null;
   is_test: boolean;
   billing_cycle?: BillingCycle;
-  pending_plan?: { id: string; name: string } | null;
+  /** Troca agendada: vale a partir da próxima cobrança (effective_at). */
+  pending_plan?: {
+    id: string; name: string; effective_at?: string | null;
+    monthly_credits?: number; amount_cents?: number; price_label?: string;
+  } | null;
+  /** Próxima cobrança prevista (valor já considera a troca agendada). */
+  next_charge?: { at: string | null; amount_cents: number; price_label: string; plan_id: string } | null;
   next_grant?: CreditGrant | null;
   after_end_policy?: string;
 }

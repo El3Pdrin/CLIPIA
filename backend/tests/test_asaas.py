@@ -24,6 +24,8 @@ class FakeAsaas:
     def __init__(self):
         self.customers, self.payments, self.subs, self.calls = {}, {}, {}, []
         self.n = 0
+        self.down = False      # simula Asaas indisponível (HTTP 500)
+        self.hidden = set()    # cobranças que a API responde como 404 (ainda não consultáveis)
 
     def _id(self, prefix):
         self.n += 1
@@ -34,6 +36,8 @@ class FakeAsaas:
         path, method = req.url.path.removeprefix("/v3"), req.method
         body = json.loads(req.content) if req.content else {}
         self.calls.append((method, path, body))
+        if self.down:
+            return httpx.Response(500, json={"errors": [{"code": "internal_error"}]})
         if path == "/customers" and method == "GET":
             ref = req.url.params.get("externalReference")
             return httpx.Response(200, json={"data": [c for c in self.customers.values() if c["externalReference"] == ref]})
@@ -50,7 +54,7 @@ class FakeAsaas:
         if path.startswith("/payments/") and path.endswith("/pixQrCode"):
             return httpx.Response(200, json={"payload": "00020126-PIX", "encodedImage": "aW1n", "expirationDate": "2027-01-01"})
         if path.startswith("/payments/") and method == "GET":
-            p = self.payments.get(path.split("/")[2])
+            p = None if path.split("/")[2] in self.hidden else self.payments.get(path.split("/")[2])
             return httpx.Response(200, json=p) if p else httpx.Response(404, json={"errors": [{"code": "not_found"}]})
         if path.startswith("/sandbox/payment/") and path.endswith("/confirm"):
             pid = path.split("/")[3]
@@ -275,3 +279,104 @@ def test_isolation_mixed_environments_fail_safe():
                ASAAS_API_URL="https://api.asaas.com/v3", ASAAS_API_KEY="$aact_hmlg_x").asaas_errors())
     assert any("Testes" in e for e in Settings(**base, ENV="test", ASAAS_ENV="production",
                ASAAS_API_KEY="$aact_prod_x").asaas_errors())
+
+
+
+# ---------- Correções pós-homologação: classificação do webhook e retorno da troca de plano
+
+def _paid_checkout(client, asaas, h):
+    p = client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF},
+                    headers={**h, "Idempotency-Key": uuid.uuid4().hex}).json()
+    return p, db_pid(p["id"])
+
+
+def _event_row(event_id):
+    with SessionLocal() as db:
+        row = db.query(WebhookEvent).filter_by(provider="asaas", event_id=event_id).one_or_none()
+        return row and row.result
+
+
+def test_webhook_nonexistent_payment_is_recorded_without_retry_or_credits(client, asaas):
+    u, h = make_user(subscriber=True)
+    r = _wh(client, "PAYMENT_CONFIRMED", "pay_inexistente", event_id="evt_404")
+    assert r.status_code == 200 and r.json()["status"] == "not_found"  # inválido: o Asaas não reenvia
+    assert _event_row("evt_404") == "not_found"  # registrado para auditoria, nunca descartado em silêncio
+    assert _wh(client, "PAYMENT_CONFIRMED", "pay_inexistente", event_id="evt_404").json()["status"] == "duplicate"
+    assert _balance(client, h) == 0
+
+
+def test_webhook_valid_payment_processed_once(client, asaas):
+    _, h = make_user(subscriber=True)
+    _, pid = _paid_checkout(client, asaas, h)
+    asaas.payments[pid]["status"] = "CONFIRMED"
+    assert _wh(client, "PAYMENT_CONFIRMED", pid, event_id="evt_ok").json()["status"] == "processed"
+    assert _wh(client, "PAYMENT_CONFIRMED", pid, event_id="evt_ok").json()["status"] == "duplicate"
+    assert _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_ok2").json()["status"] == "processed"
+    assert _balance(client, h) == 100  # dois eventos do mesmo pagamento: créditos uma vez
+
+
+def test_webhook_temporary_asaas_failure_returns_503_then_succeeds_on_retry(client, asaas):
+    _, h = make_user(subscriber=True)
+    _, pid = _paid_checkout(client, asaas, h)
+    asaas.payments[pid]["status"] = "RECEIVED"
+    asaas.down = True
+    r = _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_tmp")
+    assert r.status_code == 503 and _balance(client, h) == 0
+    assert _event_row("evt_tmp") is None  # nada gravado: a nova entrega processa normalmente
+    asaas.down = False
+    assert _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_tmp").json()["status"] == "processed"
+    assert _balance(client, h) == 100
+
+
+def test_webhook_known_payment_still_404_retries_then_goes_to_reconciliation(client, asaas):
+    from app.services.payments import WEBHOOK_RETRY_LIMIT
+
+    _, h = make_user(subscriber=True)
+    _, pid = _paid_checkout(client, asaas, h)
+    asaas.payments[pid]["status"] = "RECEIVED"
+    asaas.hidden.add(pid)  # cobrança do CLIPIA ainda não consultável
+    for i in range(1, WEBHOOK_RETRY_LIMIT):
+        assert _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_late").status_code == 503
+        assert _event_row("evt_late") == f"retry:{i}"
+    r = _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_late")
+    assert r.status_code == 200 and r.json()["status"] == "needs_reconciliation"  # sem tentativas infinitas
+    assert _balance(client, h) == 0  # nunca marcado como pago só porque o webhook chegou
+    # disponível de novo: uma nova notificação (outro evento) processa e credita uma única vez
+    asaas.hidden.clear()
+    assert _wh(client, "PAYMENT_RECEIVED", pid, event_id="evt_late2").json()["status"] == "processed"
+    assert _balance(client, h) == 100
+
+
+def test_webhook_unknown_event_and_foreign_payment_never_grant_credits(client, asaas):
+    _, h = make_user(subscriber=True)
+    assert _wh(client, "PAYMENT_BANK_SLIP_VIEWED", event_id="evt_unk").json()["status"] == "ignored"
+    assert _event_row("evt_unk") == "ignored"
+    asaas.payments["pay_alheio"] = {"id": "pay_alheio", "status": "RECEIVED", "value": 999, "externalReference": None}
+    assert _wh(client, "PAYMENT_RECEIVED", "pay_alheio", event_id="evt_alheio").json()["status"] == "unknown_payment"
+    assert _event_row("evt_alheio") == "unknown_payment"
+    assert _balance(client, h) == 0
+
+
+def test_change_plan_response_shows_current_and_scheduled_plan(client, asaas):
+    _, h = make_user()
+    client.post(f"{API}/subscriptions", json={"plan_id": "creator", "billing_cycle": "monthly", "method": "boleto", "cpf_cnpj": CPF},
+                headers=h)
+    client.post(f"{API}/subscriptions/mock-charge", headers=h)
+    before = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
+    assert before["pending_plan"] is None and before["next_charge"]["amount_cents"] == 2990
+    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h)
+    s = r.json()["subscription"]
+    assert r.status_code == 200
+    # plano atual sem alteração antes da próxima cobrança
+    assert (s["plan_id"], s["plan_name"], s["status"], s["monthly_credits"], s["amount_cents"]) == ("creator", "Creator", "active", 120, 2990)
+    # plano agendado: nome, créditos, valor aplicável e data prevista (= fim do período atual)
+    pp = s["pending_plan"]
+    assert (pp["id"], pp["name"], pp["monthly_credits"], pp["amount_cents"], pp["price_label"]) == ("pro", "Pro", 300, 5990, "R$ 59,90")
+    assert pp["effective_at"] == s["current_period_end"] and pp["effective_at"]
+    assert s["next_charge"] == {"at": s["current_period_end"], "amount_cents": 5990, "price_label": "R$ 59,90", "plan_id": "pro"}
+    assert _balance(client, h) == 120  # créditos do novo plano só na próxima cobrança
+    me = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
+    assert me["pending_plan"]["id"] == "pro" and me["plan_id"] == "creator"  # exibido de forma consistente
+    # desfazer a troca volta ao valor atual
+    s = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h).json()["subscription"]
+    assert s["pending_plan"] is None and s["next_charge"]["amount_cents"] == 2990

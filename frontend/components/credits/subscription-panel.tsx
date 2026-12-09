@@ -71,7 +71,11 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
           )}
           {sub.pending_plan && (
             <p className="mt-2 text-sm text-brand-light">
-              Troca para o plano {sub.pending_plan.name} agendada para a próxima cobrança.
+              Troca para o plano {sub.pending_plan.name} agendada para a próxima cobrança
+              {sub.pending_plan.effective_at ? ` (${formatDate(sub.pending_plan.effective_at)})` : ""}
+              {sub.pending_plan.price_label ? `: ${sub.pending_plan.price_label}` : ""}
+              {sub.pending_plan.monthly_credits ? ` · ${formatNumber(sub.pending_plan.monthly_credits)} créditos/mês` : ""}.
+              Até lá, seu plano atual continua valendo.
             </p>
           )}
           {sub.current_period_end && (

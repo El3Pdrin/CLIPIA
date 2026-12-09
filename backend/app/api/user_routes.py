@@ -246,12 +246,17 @@ async def mp_webhook(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/payments/webhook/asaas", tags=["payments"], dependencies=[Depends(limiter("webhook"))])
 async def asaas_webhook(request: Request, db: Session = Depends(get_db)):
-    """Notificações do Asaas. Somente HTTP 200 é sucesso para o Asaas; token inválido → 401 (nada é processado)."""
+    """Notificações do Asaas. Somente HTTP 200 é sucesso para o Asaas; token inválido → 401 (nada é processado).
+    Falha temporária (rede/Asaas indisponível, cobrança conhecida ainda não consultável) → 503 para o Asaas reenviar.
+    Regras de cada resultado: app/services/payments.py (handle_asaas_webhook)."""
     try:
         body = await request.json()
     except Exception:
         body = {}
-    result = payments.handle_asaas_webhook(db, dict(request.headers), body if isinstance(body, dict) else {})
+    try:
+        result = payments.handle_asaas_webhook(db, dict(request.headers), body if isinstance(body, dict) else {})
+    except payments.WebhookRetry:
+        raise HTTPException(503, "Falha temporária ao confirmar o evento. Tente novamente.") from None
     if result == "invalid_signature":
         raise HTTPException(401, "Token inválido")
     return {"status": result}

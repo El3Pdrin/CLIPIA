@@ -84,8 +84,10 @@ class AsaasProvider(PaymentProvider):
                 code = "; ".join(f'{x.get("code")}: {x.get("description")}' for x in (e.response.json().get("errors") or []))[:300]
             except Exception:  # resposta sem JSON: só o status HTTP (nunca a chave nem o corpo enviado)
                 pass
-            raise ProviderError(f"{error} (Asaas HTTP {e.response.status_code}{' ' + code if code else ''})",
-                                provider=self.name) from e
+            err = ProviderError(f"{error} (Asaas HTTP {e.response.status_code}{' ' + code if code else ''})",
+                                provider=self.name)
+            err.status_code = e.response.status_code  # permite distinguir 404 (inexistente) de falha temporária
+            raise err from e
         except httpx.HTTPError as e:
             raise ProviderError(f"{error} (Asaas indisponível)", provider=self.name) from e
 

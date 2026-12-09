@@ -1,6 +1,7 @@
 """Pagamentos: checkout idempotente, verificação do status SEMPRE no backend
 (consulta ao provedor, nunca confiando no payload do webhook) e crédito único."""
 import calendar
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -15,6 +16,8 @@ from app.providers import registry
 from app.services import credits, pricing
 from app.services.audit import audit
 from app.services.notifications import notify
+
+log = logging.getLogger("payments")
 
 STATUS_MAP = {
     "approved": "approved",
@@ -230,37 +233,115 @@ def refresh_from_provider(db: Session, p: Payment, source: str = "poll") -> Paym
     return apply_provider_payment(db, info, source) or p
 
 
+# Webhook do Asaas: o que cada resultado significa e como o endpoint responde.
+#   2xx (Asaas não reenvia; evento registrado em webhook_events para auditoria/reconciliação):
+#     processed            status lido na API e aplicado (créditos só com pagamento confirmado na API)
+#     duplicate            evento já tratado (mesmo id)
+#     ignored              tipo de evento sem efeito no CLIPIA (registrado, nunca descartado em silêncio)
+#     unknown_payment /    cobrança/assinatura existe no Asaas mas não pertence ao CLIPIA (log para análise)
+#     unknown_subscription
+#     not_found            o Asaas responde 404 e o CLIPIA não conhece o recurso: evento inválido, sem novas tentativas
+#     needs_reconciliation recurso conhecido pelo CLIPIA continua 404 após várias entregas: para revisão manual
+#   5xx (o Asaas reenvia):
+#     retry                falha temporária (rede, 5xx/429 do Asaas) ou recurso conhecido ainda indisponível (404)
+#   Erro interno inesperado → 500 (nada é gravado: transação desfeita) e o Asaas reenvia.
+WEBHOOK_RETRY_LIMIT = 5  # entregas de um recurso conhecido que segue 404 antes de ir para reconciliação manual
+
+
+class WebhookRetry(Exception):
+    """Falha temporária: o endpoint responde 5xx para o Asaas reenviar o evento."""
+
+
+def _known_resource(db: Session, kind: str, resource: str) -> bool:
+    if kind == "payment":
+        return bool(db.scalar(select(Payment.id).where(Payment.provider == "asaas", Payment.provider_payment_id == resource)))
+    return bool(db.scalar(select(Subscription.id).where(Subscription.provider == "asaas",
+                                                        Subscription.provider_subscription_id == resource)))
+
+
+def _record_webhook(db: Session, row: WebhookEvent | None, **fields) -> None:
+    if row is None:
+        row = WebhookEvent(provider="asaas", **fields)
+        try:
+            with db.begin_nested():
+                db.add(row)
+        except IntegrityError:
+            db.rollback()
+            return
+    else:
+        for k, v in fields.items():
+            setattr(row, k, v)
+    db.commit()
+
+
 def handle_asaas_webhook(db: Session, headers: dict, body: dict) -> str:
-    """Webhook do Asaas: token próprio no header, dedupe pelo id do evento e status SEMPRE consultado na API."""
+    """Webhook do Asaas: token próprio no header, dedupe pelo id do evento e status SEMPRE consultado na API.
+    Levanta WebhookRetry em falha temporária (o endpoint responde 503)."""
     provider = registry.get_payment()
     if provider.name != "asaas" or not provider.verify_webhook(headers=headers, query={}):
         return "invalid_signature"
     event_id, event = str(body.get("id") or "")[:100], str(body.get("event") or "")[:64]
     if not event_id or not event:
+        log.warning("Webhook Asaas sem id/evento: ignorado")
         return "ignored"
-    if db.scalar(select(WebhookEvent.id).where(WebhookEvent.provider == "asaas", WebhookEvent.event_id == event_id)):
-        return "duplicate"
+    row = db.scalar(select(WebhookEvent).where(WebhookEvent.provider == "asaas", WebhookEvent.event_id == event_id))
+    attempts = 0
+    if row is not None:
+        if not row.result.startswith("retry:"):
+            return "duplicate"
+        attempts = int(row.result.split(":", 1)[1] or 0)  # entrega anterior falhou: processa de novo
     from app.services import subscriptions
 
-    result, resource = "ignored", None
-    if event.startswith("PAYMENT_"):
-        resource = str((body.get("payment") or {}).get("id") or "")[:64] or None
-        if resource:
-            info = provider.get_payment(resource)  # nunca confiar no payload
+    kind = "payment" if event.startswith("PAYMENT_") else "subscription" if event in (
+        "SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED", "SUBSCRIPTION_UPDATED") else None
+    resource = str((body.get(kind) or {}).get("id") or "")[:64] or None if kind else None
+    result = "ignored"
+    if kind and resource:
+        try:
+            if kind == "payment":
+                info = provider.get_payment(resource)  # nunca confiar no payload
+            else:
+                info = provider.get_subscription(resource)
+        except ProviderError as e:
+            db.rollback()
+            if getattr(e, "status_code", None) != 404:
+                log.warning("Webhook Asaas %s: falha temporária ao consultar a API (%s)", event_id, e.message)
+                raise WebhookRetry(e.message) from None
+            if not _known_resource(db, kind, resource):
+                log.warning("Webhook Asaas %s: %s %s inexistente no Asaas (evento inválido)", event_id, kind, resource)
+                _record_webhook(db, row, event_id=event_id, event=event, resource_id=resource, result="not_found")
+                return "not_found"
+            attempts += 1
+            if attempts >= WEBHOOK_RETRY_LIMIT:
+                log.error("Webhook Asaas %s: %s %s conhecido segue 404 após %s entregas: reconciliar manualmente",
+                          event_id, kind, resource, attempts)
+                _record_webhook(db, row, event_id=event_id, event=event, resource_id=resource, result="needs_reconciliation")
+                return "needs_reconciliation"
+            _record_webhook(db, row, event_id=event_id, event=event, resource_id=resource, result=f"retry:{attempts}")
+            raise WebhookRetry(f"{kind} ainda indisponível no Asaas") from None
+        except ProviderNotConfigured as e:
+            db.rollback()
+            raise WebhookRetry(e.message) from None
+        if kind == "payment":
             if info.get("subscription_id"):
                 charge = {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
                           "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"]}
                 result = "processed" if subscriptions.apply_charge(db, charge, "webhook") else "unknown_subscription"
             else:
                 result = "processed" if apply_provider_payment(db, info, "webhook") else "unknown_payment"
-    elif event in ("SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED", "SUBSCRIPTION_UPDATED"):
-        resource = str((body.get("subscription") or {}).get("id") or "")[:64] or None
-        if resource:
-            sub = subscriptions.apply_provider_subscription(db, provider.get_subscription(resource), "webhook")
+        else:
+            sub = subscriptions.apply_provider_subscription(db, info, "webhook")
             result = "processed" if sub else "unknown_subscription"
+        if result.startswith("unknown_"):
+            log.warning("Webhook Asaas %s: %s %s não pertence ao CLIPIA (registrado para análise)", event_id, kind, resource)
+    else:
+        log.info("Webhook Asaas %s: evento %s sem efeito no CLIPIA (registrado)", event_id, event)
     try:
         with db.begin_nested():
-            db.add(WebhookEvent(provider="asaas", event_id=event_id, event=event, resource_id=resource, result=result))
+            if row is None:
+                db.add(WebhookEvent(provider="asaas", event_id=event_id, event=event, resource_id=resource, result=result))
+            else:
+                row.result, row.resource_id = result, resource
         db.commit()
     except IntegrityError:
         db.rollback()

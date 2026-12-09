@@ -350,13 +350,27 @@ def serialize(sub: Subscription | None, db: Session | None = None) -> dict | Non
         return None
     end = _aware(sub.current_period_end)
     pending = None
+    next_amount = sub.amount_cents
     if sub.pending_plan_id:
-        pending = {"id": sub.pending_plan_id, "name": pricing.plan_name(sub.pending_plan_id)}
+        # Troca agendada: vale a partir da próxima cobrança (fim do período atual); nada muda antes disso.
+        pending = {"id": sub.pending_plan_id, "name": pricing.plan_name(sub.pending_plan_id),
+                   "effective_at": end.isoformat() if end else None}
+        try:
+            target = pricing.get_plan(sub.pending_plan_id, include_inactive=True)
+            next_amount = pricing.plan_charge(target, sub.billing_cycle)
+            pending.update(monthly_credits=target["monthly_credits"], amount_cents=next_amount,
+                           price_label=pricing.brl(next_amount))
+        except pricing.PricingError:
+            pass
+    next_charge = None
+    if sub.status in ("active", "past_due") and not sub.cancel_at_period_end:
+        next_charge = {"at": end.isoformat() if end else None, "amount_cents": next_amount,
+                       "price_label": pricing.brl(next_amount), "plan_id": sub.pending_plan_id or sub.plan_id}
     return {"id": str(sub.id), "plan_id": sub.plan_id, "plan_name": pricing.plan_name(sub.plan_id), "status": sub.status,
             "provider": sub.provider, "monthly_credits": sub.monthly_credits, "amount_cents": sub.amount_cents,
             "price_label": pricing.brl(sub.amount_cents), "billing_cycle": sub.billing_cycle, "checkout_url": sub.checkout_url,
             "current_period_end": end.isoformat() if end else None, "cancel_at_period_end": sub.cancel_at_period_end,
             "canceled_at": _aware(sub.canceled_at).isoformat() if sub.canceled_at else None,
             "started_at": _aware(sub.started_at).isoformat() if sub.started_at else None, "is_test": sub.is_test,
-            "pending_plan": pending, "next_grant": next_grant(db, sub) if db is not None else None,
+            "pending_plan": pending, "next_charge": next_charge, "next_grant": next_grant(db, sub) if db is not None else None,
             "after_end_policy": after_end_policy_text()}
