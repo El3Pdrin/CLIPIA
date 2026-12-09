@@ -1,5 +1,6 @@
 """AI Stories: prompt → roteiro (LLM, JSON validado por Pydantic) → revisão →
 personagens → imagem/animação/TTS → render FFmpeg → entrega."""
+import hashlib
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import DomainError, NotFound, ProviderError, ProviderNotConfigured, TechnicalError, UserInputError
+from app.core.errors import Conflict, DomainError, NotFound, ProviderError, ProviderNotConfigured, TechnicalError, UserInputError
 from app.media import ffmpeg
 from app.models import GenerationJob, User, VideoAsset, VideoCharacter, VideoEdit, VideoProject, VideoScene
 from app.providers import registry
@@ -44,6 +45,44 @@ def story_scenes(db: Session, project: VideoProject) -> list[VideoScene]:
 def has_render(db: Session, project: VideoProject) -> bool:
     return db.scalar(select(VideoAsset.id).where(VideoAsset.project_id == project.id, VideoAsset.kind.in_(("render", "manifest")))
                      .limit(1)) is not None
+
+
+# ---------- Limites do roteiro (o preço é definido pela duração comprada) ----------
+DURATION_TOLERANCE = 1.25        # folga sobre a duração comprada (roteiros do LLM variam um pouco)
+DURATION_SLACK_SECONDS = 5
+NARRATION_CHARS_PER_SECOND = 21  # ~1,5x o ritmo médio de fala; acima disso a narração excede o vídeo
+
+
+def _max_seconds(project: VideoProject) -> float:
+    d = (project.settings or {}).get("duration_seconds")
+    if not d:
+        raise UserInputError("Gere ou defina o roteiro antes")
+    return float(d) * DURATION_TOLERANCE + DURATION_SLACK_SECONDS
+
+
+def check_script_limits(project: VideoProject, durations: list[float], narrations: list[str]) -> None:
+    """Duração total e tamanho da narração não podem passar do que foi orçado/cobrado."""
+    limit = _max_seconds(project)
+    total = sum(float(d or 0) for d in durations)
+    if total > limit:
+        raise UserInputError(f"Duração total das cenas ({round(total)}s) acima do limite desta história "
+                             f"({int(limit)}s). Reduza as cenas ou crie um projeto com duração maior.", code="script_too_long")
+    chars = sum(len((n or "").strip()) for n in narrations)
+    if chars > int(limit * NARRATION_CHARS_PER_SECOND):
+        raise UserInputError(f"Narração longa demais para a duração desta história (máx. {int(limit * NARRATION_CHARS_PER_SECOND)} "
+                             "caracteres no total).", code="narration_too_long")
+
+
+def _check_scenes(project: VideoProject, scenes: list[VideoScene]) -> None:
+    check_script_limits(project, [s.duration_seconds for s in scenes], [s.narration for s in scenes])
+
+
+def _assert_idle(db: Session, project: VideoProject) -> None:
+    """Roteiro e cenas não mudam enquanto um job pago do projeto está na fila ou em execução."""
+    busy = db.scalar(select(GenerationJob.id).where(GenerationJob.project_id == project.id,
+                                                    GenerationJob.status.in_(("queued", "running"))).limit(1))
+    if busy is not None:
+        raise Conflict("Aguarde o processamento atual terminar para alterar o roteiro.")
 
 
 # ---------- Roteiro ----------
@@ -128,6 +167,8 @@ def handle_script(db: Session, job: GenerationJob) -> None:
 
 
 def update_script(db: Session, user: User, project: VideoProject, script: StoryScript) -> None:
+    _assert_idle(db, project)
+    check_script_limits(project, [s.duration_seconds for s in script.scenes], [s.narration for s in script.scenes])
     chars = _characters(db, user, (project.settings or {}).get("character_ids", []))
     for i, sc in enumerate(script.scenes):
         sc.index = i
@@ -173,8 +214,10 @@ def quote(db: Session, project: VideoProject) -> tuple[int, list[dict]]:
 
 
 def start_generate(db: Session, user: User, project: VideoProject, idem_key: str):
-    if not story_scenes(db, project):
+    scenes = story_scenes(db, project)
+    if not scenes:
         raise UserInputError("O projeto ainda não tem roteiro")
+    _check_scenes(project, scenes)
     registry.assert_enabled(db, "image", "animation", "tts", "storage")
     is_mock = _ensure_generation_providers()
     est = estimate(project, len(story_scenes(db, project)))
@@ -187,7 +230,10 @@ def start_generate(db: Session, user: User, project: VideoProject, idem_key: str
 def plan_edit(db: Session, project: VideoProject, edit_type: str, scene_id) -> tuple[int, list[str], str]:
     p = pricing.edit_prices()
     if edit_type == "full":
-        return full_cost(project), ["images", "voice", "animation", "render"], "Nova geração completa: custo integral"
+        n = len(story_scenes(db, project))
+        if not n:
+            raise UserInputError("O projeto ainda não tem roteiro")
+        return full_cost(project, n), ["images", "voice", "animation", "render"], "Nova geração completa: custo integral"
     if not has_render(db, project):
         raise UserInputError("Gere a história antes de editar o vídeo")
     if edit_type == "scene_image":
@@ -219,9 +265,13 @@ def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, s
         project.settings = {**project.settings, "music": str(payload.get("music") or "")[:60] or None}
     if edit_type == "scene_image" and scene and payload.get("visual_prompt"):
         scene.visual_prompt = str(payload["visual_prompt"])[:1500]
+    scenes = story_scenes(db, project)
+    _check_scenes(project, scenes)  # inclui a narração editada acima
     jt = "story_generate" if edit_type == "full" else "story_edit"
-    job, created = create_job(db, user=user, project=project, type_=jt, cost=cost,
-                              params={"edit_type": edit_type, "scene_id": str(scene_id) if scene_id else None, "full": edit_type == "full"},
+    params = {"edit_type": edit_type, "scene_id": str(scene_id) if scene_id else None, "full": edit_type == "full"}
+    if edit_type == "full":
+        params["cost_mode"] = estimate(project, len(scenes))["mode"]  # mesmo acerto final da geração inicial
+    job, created = create_job(db, user=user, project=project, type_=jt, cost=cost, params=params,
                               idem_key=idem_key, is_mock=is_mock)
     if created:
         db.add(VideoEdit(project_id=project.id, user_id=user.id, scene_id=scene_id, edit_type=edit_type, payload=payload,
@@ -249,6 +299,10 @@ def _gen_image(db, job, project, sc, work) -> None:
     sc.image_asset_id = a.id
 
 
+def _key(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:32]
+
+
 def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list[VideoScene], work: str) -> None:
     storage = registry.get_storage()
     aspect = project.settings.get("aspect", "9:16")
@@ -262,14 +316,42 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
         img_path = os.path.join(work, f"in_{sc.index}.png")
         storage.get_file(img_asset.storage_key, img_path)
         audio_path = os.path.join(work, f"voice_{sc.index}.mp3")
-        t = tts.synthesize(text=sc.narration or "", voice=project.settings.get("voice"), language=project.settings.get("language", "pt-BR"),
-                           out_path=audio_path, duration_hint=sc.duration_seconds or 5)
-        a = anim.animate(image_path=img_path, duration_seconds=sc.duration_seconds or 5, aspect=aspect,
-                         out_path=os.path.join(work, f"anim_{sc.index}.mp4"))
-        add_log(job, "voice", f"Cena {sc.index + 1}: TTS={t.provider} animação={a.provider}",
-                mode="mock" if (t.is_mock or a.is_mock) else "live")
+        meta = dict(sc.meta or {})
+        # Narração e animação só são refeitas quando a cena mudou: edições de legenda/música/texto de outra
+        # cena reaproveitam o que já foi gerado (o preço da edição cobre apenas o novo render).
+        tts_key = _key(sc.narration or "", project.settings.get("voice"), project.settings.get("language", "pt-BR"), sc.duration_seconds)
+        if meta.get("tts_key") == tts_key and (meta.get("tts_silent") or sc.audio_asset_id):
+            silent = bool(meta.get("tts_silent"))
+            if not silent:
+                storage.get_file(db.get(VideoAsset, sc.audio_asset_id).storage_key, audio_path)
+            tts_info = "reaproveitada"
+        else:
+            t = tts.synthesize(text=sc.narration or "", voice=project.settings.get("voice"), language=project.settings.get("language", "pt-BR"),
+                               out_path=audio_path, duration_hint=sc.duration_seconds or 5)
+            silent = bool(t.data.get("silent"))
+            sc.audio_asset_id = None
+            if not silent:
+                key = f"users/{job.user_id}/projects/{project.id}/voice/{sc.id}-{job.id}.mp3"
+                storage.put_file(audio_path, key, "audio/mpeg")
+                aa = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="audio", storage_key=key,
+                                content_type="audio/mpeg", size_bytes=os.path.getsize(audio_path), is_mock=t.is_mock)
+                db.add(aa)
+                db.flush()
+                sc.audio_asset_id = aa.id
+            meta.update(tts_key=tts_key, tts_silent=silent)
+            tts_info = f"TTS={t.provider}" + (" (mock)" if t.is_mock else "")
+        anim_key = _key(str(sc.image_asset_id), sc.duration_seconds, aspect)
+        if meta.get("anim_key") == anim_key:
+            anim_info = "reaproveitada"
+        else:
+            a = anim.animate(image_path=img_path, duration_seconds=sc.duration_seconds or 5, aspect=aspect,
+                             out_path=os.path.join(work, f"anim_{sc.index}.mp4"))
+            meta["anim_key"] = anim_key
+            anim_info = f"animação={a.provider}" + (" (mock)" if a.is_mock else "")
+        sc.meta = meta
+        add_log(job, "voice", f"Cena {sc.index + 1}: narração {tts_info}, {anim_info}")
         items.append({"image": img_path, "duration": float(sc.duration_seconds or 5), "caption": sc.caption or sc.narration,
-                      "audio": None if t.data.get("silent") else audio_path})
+                      "audio": None if silent else audio_path})
     set_stage(db, job, "render", 80, "Renderizando vídeo final")
     if ffmpeg.available():
         out = os.path.join(work, "final.mp4")

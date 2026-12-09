@@ -111,3 +111,101 @@ def test_system_config(client):
     d = client.get(f"{API}/system/config").json()
     assert d["ai_provider_mode"] == "mock"
     assert d["providers"]["llm"]["mode"] == "mock" and d["providers"]["ffmpeg"]["configured"] is False
+
+
+def _story(client, h, duration=30):
+    p = client.post(f"{API}/projects", json={"type": "stories", "title": "História"}, headers=h).json()
+    job = client.post(f"{API}/stories/projects/{p['id']}/script", json={"prompt": "Uma aventura no fundo do mar", "duration_seconds": duration},
+                      headers=h).json()
+    assert job["status"] == "succeeded", job
+    return p["id"], client.get(f"{API}/projects/{p['id']}", headers=h).json()["script"]
+
+
+def test_story_script_cannot_exceed_purchased_duration_or_change_while_busy(client):
+    import uuid
+    from app.core.db import SessionLocal
+    from app.models import GenerationJob
+    u, h = make_user(balance=100)
+    pid, script = _story(client, h, 30)
+    long = {**script, "scenes": [{**script["scenes"][0], "duration_seconds": 60, "index": i} for i in range(40)]}
+    r = client.put(f"{API}/stories/projects/{pid}/script", json=long, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "script_too_long"
+    wordy = {**script, "scenes": [{**s, "narration": "x" * 1200} for s in script["scenes"]]}
+    r = client.put(f"{API}/stories/projects/{pid}/script", json=wordy, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "narration_too_long"
+    assert client.put(f"{API}/stories/projects/{pid}/script", json=script, headers=h).status_code == 200
+    with SessionLocal() as db:
+        db.add(GenerationJob(user_id=u.id, project_id=uuid.UUID(pid), type="story_generate", status="queued", cost_credits=0,
+                             params={}, idempotency_key="busy-test"))
+        db.commit()
+    assert client.put(f"{API}/stories/projects/{pid}/script", json=script, headers=h).status_code == 409
+    assert client.get(f"{API}/credits/wallet", headers=h).json()["balance"] == 100
+
+
+def test_story_full_edit_priced_by_scene_count_and_edits_reuse_voice_and_animation(client, monkeypatch):
+    from app.providers import registry
+    from app.services import cost_engine
+    _, h = make_user(balance=500)
+    pid, script = _story(client, h, 60)
+    n = len(script["scenes"])
+    calls = {"tts": 0, "anim": 0}
+    tts, anim = registry.get_tts(), registry.get_animation()
+    orig_tts, orig_anim = type(tts).synthesize, type(anim).animate
+
+    def count_tts(self, **kw):
+        calls["tts"] += 1
+        return orig_tts(self, **kw)
+
+    def count_anim(self, **kw):
+        calls["anim"] += 1
+        return orig_anim(self, **kw)
+
+    monkeypatch.setattr(type(tts), "synthesize", count_tts)
+    monkeypatch.setattr(type(anim), "animate", count_anim)
+    g = client.post(f"{API}/stories/projects/{pid}/generate", headers=h).json()
+    assert g["status"] == "succeeded" and calls == {"tts": n, "anim": n}
+    scene = client.get(f"{API}/projects/{pid}", headers=h).json()["scenes"][0]
+    e = client.post(f"{API}/stories/projects/{pid}/edits",
+                    json={"edit_type": "caption", "scene_id": scene["id"], "payload": {"caption": "Nova"}}, headers=h).json()
+    assert e["status"] == "succeeded" and calls == {"tts": n, "anim": n}  # legenda: só novo render
+    e = client.post(f"{API}/stories/projects/{pid}/edits",
+                    json={"edit_type": "scene_image", "scene_id": scene["id"], "payload": {"visual_prompt": "noite"}}, headers=h).json()
+    assert e["status"] == "succeeded" and calls == {"tts": n, "anim": n + 1}  # só a cena com imagem nova é animada
+    e = client.post(f"{API}/stories/projects/{pid}/edits",
+                    json={"edit_type": "text", "scene_id": scene["id"], "payload": {"narration": "Texto novo"}}, headers=h).json()
+    assert e["status"] == "succeeded" and calls["tts"] == n + 1  # só a narração alterada é refeita
+    # modo variável: edição completa cobra pelo número real de cenas
+    monkeypatch.setattr(cost_engine, "story_estimate", lambda *, duration_seconds, scenes: {"credits": 7 * scenes, "mode": "variable"})
+    q = client.post(f"{API}/stories/projects/{pid}/edits", json={"edit_type": "full", "dry_run": True}, headers=h).json()
+    assert q["credits"] == 7 * n
+
+
+def test_clips_process_uses_quoted_source_and_upload_blocked_while_busy(client):
+    import os
+    import tempfile
+    import uuid
+    from app.core.db import SessionLocal
+    from app.models import GenerationJob, VideoAsset, VideoProject
+    from app.services import clips
+    u, h = make_user(balance=100)
+    p = client.post(f"{API}/projects", json={"type": "clips", "title": "Podcast"}, headers=h).json()
+    first = client.post(f"{API}/clips/projects/{p['id']}/upload", files={"file": ("a.mp4", FAKE_MP4, "video/mp4")}, headers=h).json()
+    opts = {"clip_count": 3, "aspect": "9:16", "min_seconds": 10, "max_seconds": 30}
+    job = client.post(f"{API}/clips/projects/{p['id']}/process", json=opts, headers=h).json()
+    assert job["status"] == "succeeded"
+    second = client.post(f"{API}/clips/projects/{p['id']}/upload", files={"file": ("b.mp4", FAKE_MP4, "video/mp4")}, headers=h).json()
+    assert second["id"] != first["id"]
+    with SessionLocal() as db:
+        j = db.get(GenerationJob, uuid.UUID(job["id"]))
+        assert j.params["source_asset_id"] == first["id"]
+        src, _ = clips._load_inputs(db, j, db.get(VideoProject, uuid.UUID(p["id"])), tempfile.mkdtemp())
+        assert str(src.id) == first["id"]  # vídeo enviado depois não substitui o orçado
+        db.add(GenerationJob(user_id=u.id, project_id=uuid.UUID(p["id"]), type="clips_process", status="queued", cost_credits=0,
+                             params={}, idempotency_key="busy-clips"))
+        db.commit()
+        n_src = db.query(VideoAsset).filter_by(project_id=uuid.UUID(p["id"]), kind="source").count()
+    r = client.post(f"{API}/clips/projects/{p['id']}/upload", files={"file": ("c.mp4", FAKE_MP4, "video/mp4")}, headers=h)
+    assert r.status_code == 409 and r.json()["code"] == "project_busy"
+    with SessionLocal() as db:
+        assert db.query(VideoAsset).filter_by(project_id=uuid.UUID(p["id"]), kind="source").count() == n_src
+    assert os.environ.get("ENV") == "test"

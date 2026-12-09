@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import NotFound, ProviderNotConfigured, TechnicalError, UserInputError
+from app.core.errors import Conflict, NotFound, ProviderNotConfigured, TechnicalError, UserInputError
 from app.media import ffmpeg
 from app.models import GenerationJob, User, VideoAsset, VideoEdit, VideoProject, VideoScene
 from app.providers import registry
@@ -48,8 +48,16 @@ def source_asset(db: Session, project: VideoProject) -> VideoAsset:
     return a
 
 
+def _assert_idle(db: Session, project: VideoProject) -> None:
+    busy = db.scalar(select(GenerationJob.id).where(GenerationJob.project_id == project.id,
+                                                    GenerationJob.status.in_(("queued", "running"))).limit(1))
+    if busy is not None:
+        raise Conflict("Já existe um processamento em andamento neste projeto. Aguarde a conclusão.", code="project_busy")
+
+
 def upload_source(db: Session, user: User, project: VideoProject, file: UploadFile) -> VideoAsset:
     s = get_settings()
+    _assert_idle(db, project)  # o vídeo orçado não pode ser trocado durante o processamento
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED:
         raise UserInputError("Formato não suportado. Use MP4, MOV, WEBM ou MKV.", code="invalid_format")
@@ -159,9 +167,12 @@ def start_process(db: Session, user: User, project: VideoProject, options: dict,
     if not tr.configured():
         raise ProviderNotConfigured("Transcrição aguardando configuração")
     ensure_render_available()
-    cost, _ = quote(db, project, options)
+    src = source_asset(db, project)
+    cost = sum(i["credits"] for i in _breakdown(src, options))
+    # O job processa exatamente o vídeo que foi orçado, mesmo que outro seja enviado depois.
     job, created = create_job(
-        db, user=user, project=project, type_="clips_process", cost=cost, params=options, idem_key=idem_key,
+        db, user=user, project=project, type_="clips_process", cost=cost,
+        params={**options, "source_asset_id": str(src.id)}, idem_key=idem_key,
         is_mock=tr.is_mock or registry.get_llm().is_mock,
     )
     if created:
@@ -222,7 +233,10 @@ def _render_one(db: Session, job: GenerationJob, project: VideoProject, scene: V
 
 
 def _load_inputs(db: Session, job: GenerationJob, project: VideoProject, work: str) -> tuple[VideoAsset, str | None]:
-    src = source_asset(db, project)
+    pinned = (job.params or {}).get("source_asset_id")
+    src = db.get(VideoAsset, uuid.UUID(pinned)) if pinned else source_asset(db, project)
+    if src is None or src.project_id != project.id or src.kind != "source":
+        raise TechnicalError("Vídeo de origem orçado não encontrado", code="source_missing", stage="download")
     src_path = None
     if ffmpeg.available():
         src_path = os.path.join(work, "source" + Path(src.storage_key).suffix)

@@ -217,3 +217,38 @@ def test_failed_step_refunds_and_keeps_production(client, monkeypatch):
     assert client.delete(f"{P}/{pid}", headers=h).status_code == 204
     with SessionLocal() as db:
         assert db.get(VideoProject, uuid.UUID(pid)).deleted_at is not None
+
+
+def test_upload_scene_without_file_blocks_produce_before_any_charge(client):
+    """Cena 'upload' sem arquivo: recusada antes de cobrar/gerar (antes falhava no render e devolvia tudo)."""
+    u, h = make_user(balance=1000)
+    pid = _new(client, h, mode="automatic")["id"]
+    _job(client, f"{P}/{pid}/script", h, "s1")
+    d = client.post(f"{P}/{pid}/scenes", json={}, headers=h).json()
+    new = d["scenes"][-1]
+    assert client.patch(f"{P}/{pid}/scenes/{new['id']}", json={"media_type": "upload"}, headers=h).status_code == 200
+    before = _balance(u.id)
+    r = client.get(f"{P}/{pid}/quote", params={"step": "produce"}, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "missing_upload"
+    r = client.post(f"{P}/{pid}/produce", headers={**h, "Idempotency-Key": "pu"})
+    assert r.status_code == 422 and r.json()["code"] == "missing_upload"
+    assert _balance(u.id) == before
+    d = client.get(f"{P}/{pid}", headers=h).json()
+    assert not any(s["image_url"] for s in d["scenes"])  # nada foi gerado
+
+
+def test_narration_and_render_billed_by_text_not_declared_duration(client):
+    u, h = make_user(balance=5000)
+    pid = _new(client, h, mode="automatic")["id"]
+    _job(client, f"{P}/{pid}/script", h, "s1")
+    d = client.get(f"{P}/{pid}", headers=h).json()
+    long_text = "palavra " * 250  # 2000 caracteres ≈ 2,4 min de fala
+    for s in d["scenes"]:
+        client.patch(f"{P}/{pid}/scenes/{s['id']}", json={"duration_seconds": 1, "narration": long_text.strip()}, headers=h)
+    q = client.get(f"{P}/{pid}/quote", params={"step": "produce"}, headers=h).json()
+    voice = next(i for i in q["breakdown"] if i["item"].startswith("Narração"))
+    render = next(i for i in q["breakdown"] if i["item"].startswith("Montagem"))
+    n = len(d["scenes"])
+    minutes = -(-int(n * len(long_text.strip()) / 14) // 60)
+    assert voice["credits"] == _price("PRICE_YT_VOICE_PER_MINUTE") * minutes and minutes > 1
+    assert render["credits"] == _price("PRICE_YT_RENDER_PER_MINUTE") * minutes

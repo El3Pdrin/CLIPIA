@@ -229,20 +229,39 @@ def _pending_audio(scenes: list[VideoScene], brief: dict) -> list[VideoScene]:
     return [s for s in scenes if (s.narration or "").strip() and (s.meta or {}).get("audio_hash") != _audio_hash(s, brief)]
 
 
+# Ritmo médio de fala (PT-BR ~150 palavras/min ≈ 14 caracteres/s): base para cobrar narração e montagem pelo
+# texto real, e não só pela duração informada na cena (a montagem estica a cena até o fim da narração).
+SPEECH_CHARS_PER_SECOND = 14.0
+
+
+def _speech_seconds(sc: VideoScene, rate: float = 1.0) -> float:
+    return len((sc.narration or "").strip()) / (SPEECH_CHARS_PER_SECOND * max(rate, 0.1))
+
+
+def _missing_media(scenes: list[VideoScene]) -> list[VideoScene]:
+    """Cenas que a montagem não consegue usar: marcadas como 'upload' sem arquivo enviado."""
+    return [s for s in scenes if (s.meta or {}).get("media_type") == "upload" and not s.image_asset_id]
+
+
 def produce_breakdown(db: Session, project: VideoProject) -> tuple[int, list[dict]]:
     scenes = scenes_of(db, project)
     if not scenes:
         raise UserInputError("Gere ou escreva o roteiro antes de produzir.", code="no_script")
+    if missing := _missing_media(scenes):
+        # Validação antes de cobrar e gerar: sem isso a montagem falharia depois de gerar imagens e narração.
+        raise UserInputError("Envie o arquivo das cenas marcadas como upload: "
+                             + ", ".join(str(s.index + 1) for s in missing) + ".", code="missing_upload")
     brief = project.settings["brief"]
+    rate = float(brief.get("speech_rate") or 1.0)
     items = []
     imgs = _pending_images(scenes)
     if imgs:
         items.append({"item": f"Elementos visuais ({len(imgs)} cena(s))", "credits": sum(_image_price((s.meta or {}).get("media_type", "image")) for s in imgs)})
     aud = _pending_audio(scenes, brief)
     if aud:
-        secs = sum(s.duration_seconds or 0 for s in aud)
+        secs = sum(max(float(s.duration_seconds or 0), _speech_seconds(s)) for s in aud)  # áudio gerado: pelo texto
         items.append({"item": f"Narração (~{_minutes(secs)} min)", "credits": pricing.value("PRICE_YT_VOICE_PER_MINUTE") * _minutes(secs)})
-    total_secs = sum(s.duration_seconds or 0 for s in scenes)
+    total_secs = sum(max(float(s.duration_seconds or 0), _speech_seconds(s, rate)) for s in scenes)  # vídeo final real
     items.append({"item": f"Montagem e render (~{_minutes(total_secs)} min)", "credits": pricing.value("PRICE_YT_RENDER_PER_MINUTE") * _minutes(total_secs)})
     return sum(i["credits"] for i in items), items
 
@@ -871,6 +890,8 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
 
 def _run_produce(db: Session, job: GenerationJob, project: VideoProject, work: str) -> None:
     scenes = scenes_of(db, project)
+    if missing := _missing_media(scenes):  # nada é gerado antes desta checagem (reembolso integral sem entregar nada)
+        raise TechnicalError(f"Cena {missing[0].index + 1} sem arquivo enviado", code="missing_upload", stage="validate")
     pend = _pending_images(scenes)
     for i, sc in enumerate(pend):
         set_stage(db, job, "images", 10 + int(40 * i / max(1, len(pend))), f"Gerando elementos visuais {i + 1}/{len(pend)}")
