@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/select";
 import { CheckoutPanel } from "@/components/credits/checkout-panel";
 import { SubscriptionPanel } from "@/components/credits/subscription-panel";
+import { CreditUsageBar } from "@/components/credits/credit-usage";
 import { useSubscription, useTransactions, useWallet, type TxFilter } from "@/hooks/use-credits";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
@@ -88,10 +89,11 @@ export default function CreditsPage() {
           )}
         </div>
       )}
+      {wallet.data?.usage && <CreditUsageBar usage={wallet.data.usage} className="mb-8" />}
 
       <SubscriptionPanel />
 
-      <h2 className="mb-1 text-lg font-semibold">Pacotes adicionais</h2>
+      <h2 id="pacotes" className="mb-1 scroll-mt-24 text-lg font-semibold">Pacotes adicionais</h2>
       <p className="mb-4 text-sm text-fg-muted">
         {hasSub
           ? "Precisa de mais créditos este mês? Pague com Pix ou cartão; os créditos entram após a confirmação do pagamento."

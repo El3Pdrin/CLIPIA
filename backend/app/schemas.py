@@ -105,6 +105,8 @@ class WalletOut(BaseModel):
     # Saldo disponível por origem (assinatura, adicionais, boas-vindas, outros) e próxima expiração
     breakdown: dict | None = None
     next_grant: dict | None = None
+    # Consumo do ciclo atual do plano e nível de alerta (None sem assinatura com créditos mensais)
+    usage: dict | None = None
 
 
 class TransactionOut(ORM):

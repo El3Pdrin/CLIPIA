@@ -71,6 +71,22 @@ export interface Wallet {
     next_expiration: CreditGrant | null;
   } | null;
   next_grant?: CreditGrant | null;
+  usage?: CreditUsage | null;
+}
+
+/** Consumo do ciclo atual do plano (null para quem não tem assinatura com créditos mensais). */
+export type CreditAlertLevel = 20 | 10 | 0;
+export interface CreditUsage {
+  reference: number;
+  available: number;
+  reserved: number;
+  consumed: number;
+  consumed_percent: number;
+  remaining_percent: number;
+  level: CreditAlertLevel | null;
+  alerts_sent: CreditAlertLevel[];
+  cycle_started_at: string | null;
+  next_renewal: string | null;
 }
 
 export interface Transaction {

@@ -10,6 +10,8 @@ import { CreatePicker, CREATION_TOOLS, ToolCard } from "@/components/create-pick
 import { ProjectStatusBadge } from "@/components/status-badge";
 import { projectHref } from "@/components/projects/project-card";
 import { useMe } from "@/hooks/use-auth";
+import { useWallet } from "@/hooks/use-credits";
+import { CreditAlertBanner } from "@/components/credits/credit-usage";
 import { useMyStats, useProjects } from "@/hooks/use-projects";
 import { useNotifications } from "@/hooks/use-misc";
 import { useIdeas } from "@/hooks/use-youtube";
@@ -39,6 +41,7 @@ export default function DashboardPage() {
   const recent = useProjects(undefined, 12);
   const notes = useNotifications(true, false);
   const ideas = useIdeas();
+  const wallet = useWallet();
   const [picker, setPicker] = React.useState(false);
   const s = stats.data;
   const cards = [
@@ -73,6 +76,8 @@ export default function DashboardPage() {
         <p className="text-sm font-medium text-brand-light">{greeting()}, {me.data?.profile?.name?.split(" ")[0] ?? "criador"} 👋</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">O que vamos criar hoje?</h1>
       </header>
+
+      <CreditAlertBanner usage={wallet.data?.usage} />
 
       <section className="animate-fade-up relative overflow-hidden rounded-3xl border border-brand/25 bg-gradient-to-br from-brand/30 via-card to-card p-6 sm:p-10"
         style={{ "--i": 1 } as React.CSSProperties}>

@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import DomainError, ProviderNotConfigured, TechnicalError, UserInputError
 from app.models import GenerationJob, User, VideoProject, utcnow
-from app.services import credits
+from app.services import credit_alerts, credits
 from app.services.notifications import notify
 
 log = logging.getLogger("jobs")
@@ -159,6 +159,7 @@ def fail_job(db: Session, job: GenerationJob, *, code: str, message: str, techni
     else:
         if credits.capture(db, job_id=job.id):
             job.refund_status = "denied"
+            credit_alerts.safe_check(db, job.user_id)
         notify(db, job.user_id, "job_failed", f"{label} não concluído", message[:300],
                _job_link(job), dedupe_key=f"job_failed:{job.id}")
 
@@ -196,6 +197,7 @@ def run_job(job_id: str) -> None:
                 notify(db, job.user_id, "job_succeeded", f"{JOB_LABELS.get(job.type, job.type)} concluído",
                        "Seu conteúdo está pronto.", _job_link(job),
                        dedupe_key=f"job_succeeded:{job.id}")
+            credit_alerts.safe_check(db, job.user_id)  # consumo confirmado: avalia alerta de saldo baixo
             db.commit()
         except (UserInputError, DomainError) as e:
             db.rollback()

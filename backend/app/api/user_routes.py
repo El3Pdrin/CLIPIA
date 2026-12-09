@@ -54,7 +54,7 @@ from app.schemas import (
     TransactionOut,
     WalletOut,
 )
-from app.services import cost_engine, credits, library, payments, pricing, subscriptions
+from app.services import cost_engine, credit_alerts, credits, library, payments, pricing, subscriptions
 from app.services import notifications as notif
 from app.services.community import profile_stats
 
@@ -81,10 +81,11 @@ def wallet(user: User = Depends(current_user), db: Session = Depends(get_db)):
     subscriptions.grant_due(db, user.id)   # libera ciclos vencidos do plano anual (idempotente)
     credits.expire_lots(db, user.id)        # aplica validades vencidas
     sub = subscriptions.current(db, user)
+    credit_alerts.check(db, user.id)        # alerta de saldo baixo, no máximo 1x por nível e ciclo
     db.commit()
     w = credits.get_wallet(db, user.id)
     return WalletOut(balance=w.balance, reserved=w.reserved, breakdown=credits.breakdown(db, user.id),
-                     next_grant=subscriptions.next_grant(db, sub))
+                     next_grant=subscriptions.next_grant(db, sub), usage=credit_alerts.usage(db, user.id))
 
 
 TOOL_JOB_PREFIX = {"clipes": "clips_", "video_3d": "story_", "youtube": "yt_"}
