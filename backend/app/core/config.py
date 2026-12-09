@@ -122,7 +122,14 @@ class Settings(BaseSettings):
     PRICE_CLIPS_RESIZE_PER_CUT: int = 1  # quando o formato final difere do vídeo-fonte
     PRICE_SUBTITLES_PER_MINUTE: int = 1
     PRICE_SUBTITLE_TRANSLATION_PER_MINUTE: int = 1  # recurso ainda não disponível
-    # Créditos de boas-vindas (uma vez por e-mail) e validade dos créditos (0 = não expiram)
+    # E-mail transacional (SMTP; 465 = SSL, demais portas = STARTTLS)
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_USER: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM: str | None = None
+
+    # Créditos de boas-vindas (uma vez por e-mail, após a confirmação) e validade dos créditos (0 = não expiram)
     WELCOME_CREDITS: int = 30
     WELCOME_CREDITS_VALID_DAYS: int = 0
     ADDON_CREDITS_VALID_DAYS: int = 0
@@ -280,6 +287,8 @@ class Settings(BaseSettings):
         if self.ENV != "production":
             return []
         warnings = []
+        if not (self.SMTP_HOST and self.SMTP_FROM):
+            warnings.append("SMTP_HOST/SMTP_FROM não configurados: sem e-mail de confirmação, o bônus de boas-vindas não é liberado")
         if self.PAYMENT_PROVIDER == "mock":
             warnings.append("PAYMENT_PROVIDER=mock: compras e assinaturas ficam indisponíveis em produção")
         if self.AI_PROVIDER_MODE == "mock":

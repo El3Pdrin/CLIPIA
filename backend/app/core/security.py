@@ -39,6 +39,19 @@ def decode_access_token(token: str) -> dict:
     return jwt.decode(token, get_settings().SECRET_KEY, algorithms=[ALGORITHM])
 
 
+def _email_key() -> str:
+    return sign("verify-email")  # chave própria: este token nunca vale como sessão (nem o contrário)
+
+
+def create_email_token(user_id: str, email: str) -> str:
+    payload = {"sub": user_id, "email": email, "exp": datetime.now(UTC) + timedelta(hours=48)}
+    return jwt.encode(payload, _email_key(), algorithm=ALGORITHM)
+
+
+def decode_email_token(token: str) -> dict:
+    return jwt.decode(token, _email_key(), algorithms=[ALGORITHM], options={"require": ["exp", "sub"]})
+
+
 def new_reset_token() -> tuple[str, str]:
     """Retorna (token em claro para o e-mail, hash para o banco)."""
     raw = secrets.token_urlsafe(32)

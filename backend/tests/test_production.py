@@ -22,7 +22,7 @@ def test_production_config_validation():
     good = Settings(ENV="production", _env_file=None, SECRET_KEY="x" * 48, DATABASE_URL="postgresql+psycopg://u:p@db/app",
                     COOKIE_SECURE=True, CORS_ORIGINS="https://app.clipia.com.br", API_PUBLIC_URL="https://api.clipia.com.br",
                     FRONTEND_URL="https://app.clipia.com.br", PAYMENT_PROVIDER="mercadopago", AI_PROVIDER_MODE="live",
-                    STORAGE_PROVIDER="r2", MEDIA_IMPORT_PROVIDER="ytdlp", GOOGLE_CLIENT_ID="cid", GOOGLE_CLIENT_SECRET="gs", TOKEN_ENCRYPTION_KEY="k", YOUTUBE_API_KEY="yk", CELERY_TASK_ALWAYS_EAGER=False, RATE_LIMIT_ENABLED=True)
+                    STORAGE_PROVIDER="r2", MEDIA_IMPORT_PROVIDER="ytdlp", GOOGLE_CLIENT_ID="cid", GOOGLE_CLIENT_SECRET="gs", TOKEN_ENCRYPTION_KEY="k", YOUTUBE_API_KEY="yk", SMTP_HOST="smtp.x.com", SMTP_FROM="a@x.com", CELERY_TASK_ALWAYS_EAGER=False, RATE_LIMIT_ENABLED=True)
     assert good.production_errors() == [] and good.production_warnings() == []
     assert Settings(ENV="development", _env_file=None).production_errors() == []
     assert good.model_copy(update={"CELERY_TASK_ALWAYS_EAGER": False, "RATE_LIMIT_ENABLED": True}).production_errors() == []

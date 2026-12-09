@@ -90,6 +90,11 @@ class MeOut(UserOut):
     balance: int
     reserved: int
     unread_notifications: int
+    welcome_pending: int = 0  # créditos de boas-vindas aguardando confirmação do e-mail
+
+
+class VerifyEmailIn(BaseModel):
+    token: str = Field(min_length=10, max_length=1000)
 
 
 class AuthOut(BaseModel):

@@ -44,11 +44,13 @@ def test_plans_prices_annual_and_free_plan(client):
 def test_welcome_credits_granted_once(client):
     body = {"email": "boasvindas@test.com", "password": "senha1234", "name": "Bia", "accept_terms": True}
     r = client.post(f"{API}/auth/register", json=body)
-    assert r.status_code == 201 and r.json()["user"]["balance"] == 30
+    assert r.status_code == 201 and r.json()["user"]["balance"] == 0  # só após confirmar o e-mail
     from app.api.auth import _grant_welcome
 
     with SessionLocal() as db:
         u = db.query(User).filter_by(email="boasvindas@test.com").one()
+        _grant_welcome(db, u)
+        db.commit()
         _grant_welcome(db, u)  # segunda tentativa (ex.: conta recriada com o mesmo e-mail) não credita de novo
         db.commit()
         assert credits.get_wallet(db, u.id).balance == 30

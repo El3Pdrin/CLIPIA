@@ -1,7 +1,9 @@
 import logging
+import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+import jwt
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,11 +11,19 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.deps import current_user
-from app.core.ratelimit import limiter
-from app.core.security import create_access_token, hash_password, hash_token, new_reset_token, verify_password
+from app.core.ratelimit import hit, limiter
+from app.core.security import (
+    create_access_token,
+    create_email_token,
+    decode_email_token,
+    hash_password,
+    hash_token,
+    new_reset_token,
+    verify_password,
+)
 from app.models import CreditTransaction, Notification, User, UserProfile, utcnow
-from app.schemas import AuthOut, ChangePasswordIn, ForgotIn, LoginIn, MeOut, ProfileUpdateIn, RegisterIn, ResetIn
-from app.services import credits, pricing
+from app.schemas import AuthOut, ChangePasswordIn, ForgotIn, LoginIn, MeOut, ProfileUpdateIn, RegisterIn, ResetIn, VerifyEmailIn
+from app.services import credits, mailer, pricing
 
 router = APIRouter(tags=["auth"])
 log = logging.getLogger("auth")
@@ -24,7 +34,8 @@ def me_out(db: Session, user: User) -> MeOut:
     w = credits.get_wallet(db, user.id)
     unread = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None)))
     return MeOut.model_validate({**{c: getattr(user, c) for c in ("id", "email", "role", "is_blocked", "created_at")},
-                                 "profile": user.profile, "balance": w.balance, "reserved": w.reserved, "unread_notifications": unread or 0})
+                                 "profile": user.profile, "balance": w.balance, "reserved": w.reserved, "unread_notifications": unread or 0,
+                                 "welcome_pending": welcome_pending(db, user)})
 
 
 def _set_cookie(resp: Response, token: str) -> None:
@@ -34,7 +45,7 @@ def _set_cookie(resp: Response, token: str) -> None:
 
 
 @router.post("/auth/register", response_model=AuthOut, status_code=201, dependencies=[Depends(limiter("register", auth=True))])
-def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)):
+def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     email = data.email.lower().strip()
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(409, "E-mail já cadastrado")
@@ -44,14 +55,51 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
     try:
         db.flush()
         credits.ensure_wallet(db, user.id)
-        _grant_welcome(db, user)
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "E-mail já cadastrado") from None
+    if welcome_pending(db, user):
+        _send_verification(tasks, user)
     token = create_access_token(str(user.id), user.role, user.token_version)
     _set_cookie(response, token)
     return AuthOut(user=me_out(db, user), access_token=token)
+
+
+def _send_verification(tasks: BackgroundTasks, user: User) -> None:
+    link = f"{get_settings().FRONTEND_URL}/confirmar-email?token={create_email_token(str(user.id), user.email)}"
+    tasks.add_task(mailer.send, user.email, "Confirme seu e-mail na CLIPIA",
+                   "Olá!\n\nConfirme seu e-mail para liberar seus créditos de boas-vindas na CLIPIA:\n\n"
+                   f"{link}\n\nO link vale por 48 horas. Se você não criou esta conta, ignore este e-mail.\n")
+
+
+@router.post("/auth/email/verify", dependencies=[Depends(limiter("verify-email", auth=True))])
+def verify_email(data: VerifyEmailIn, db: Session = Depends(get_db)):
+    """Confirma o e-mail e libera o bônus de boas-vindas (uma única vez; repetir o link não credita de novo)."""
+    try:
+        claims = decode_email_token(data.token)
+        user = db.get(User, uuid.UUID(claims["sub"]))
+    except (jwt.PyJWTError, ValueError):
+        user = None
+    if not user or user.is_blocked or user.email != claims.get("email"):
+        raise HTTPException(400, "Link inválido ou expirado")
+    granted = welcome_pending(db, user)
+    _grant_welcome(db, user)
+    db.commit()
+    return {"credits_granted": granted}
+
+
+@router.post("/auth/email/resend", status_code=202, dependencies=[Depends(limiter("resend-email", auth=True))])
+def resend_email(tasks: BackgroundTasks, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    s = get_settings()
+    if not welcome_pending(db, user):
+        raise HTTPException(409, "Não há créditos de boas-vindas a liberar nesta conta")
+    if s.ENV == "production" and not mailer.configured():
+        raise HTTPException(503, "Envio de e-mail indisponível no momento")
+    if s.RATE_LIMIT_ENABLED and not hit(f"resend-email-user:{user.id}", 3, 3600):
+        raise HTTPException(429, "Limite de reenvios atingido. Tente novamente em uma hora.")
+    _send_verification(tasks, user)
+    return {"detail": "E-mail de confirmação enviado."}
 
 
 GMAIL_DOMAINS = {"gmail.com", "googlemail.com"}
@@ -66,15 +114,26 @@ def bonus_identity(email: str) -> str:
     return f"{local}@{domain}"
 
 
+def _welcome_keys(user: User) -> tuple[str, str]:
+    """(chave atual, chave antiga pelo e-mail literal — continua valendo)."""
+    return f"welcome:{hash_token(bonus_identity(user.email))[:40]}", f"welcome:{hash_token(user.email)[:40]}"
+
+
+def welcome_pending(db: Session, user: User) -> int:
+    """Créditos de boas-vindas ainda não liberados para este e-mail (0 se já recebidos ou desativados)."""
+    amount = pricing.value("WELCOME_CREDITS")
+    if amount <= 0 or user.role != "user":
+        return 0
+    used = db.scalar(select(CreditTransaction.id).where(CreditTransaction.idempotency_key.in_(_welcome_keys(user))).limit(1))
+    return 0 if used else amount
+
+
 def _grant_welcome(db: Session, user: User) -> None:
     """Créditos de boas-vindas: uma única vez por caixa de e-mail (a chave sobrevive à exclusão/recriação da conta)."""
-    amount = pricing.value("WELCOME_CREDITS")
-    if amount <= 0:
+    amount = welcome_pending(db, user)
+    if not amount:
         return
-    legacy = f"welcome:{hash_token(user.email)[:40]}"  # chave antiga (e-mail literal): continua valendo
-    if db.scalar(select(CreditTransaction.id).where(CreditTransaction.idempotency_key == legacy)):
-        return
-    key = f"welcome:{hash_token(bonus_identity(user.email))[:40]}"
+    key = _welcome_keys(user)[0]
     credits.add_credits(db, user_id=user.id, amount=amount, key=key, type_="welcome", source="welcome",
                         expires_at=credits.days_from_now(pricing.value("WELCOME_CREDITS_VALID_DAYS")),
                         description=f"Créditos de boas-vindas ({amount})")

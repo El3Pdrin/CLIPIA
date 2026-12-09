@@ -28,6 +28,8 @@ export interface Me extends User {
   balance: number;
   reserved: number;
   unread_notifications: number;
+  /** Créditos de boas-vindas aguardando confirmação do e-mail (0 = nada pendente). */
+  welcome_pending: number;
 }
 
 export interface AuthOut {

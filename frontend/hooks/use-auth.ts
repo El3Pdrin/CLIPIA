@@ -46,6 +46,18 @@ export function useResetPassword() {
   });
 }
 
+export function useVerifyEmail() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => api<{ credits_granted: number }>("/auth/email/verify", { method: "POST", body: { token } }),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+}
+
+export function useResendEmail() {
+  return useMutation({ mutationFn: () => api<{ detail: string }>("/auth/email/resend", { method: "POST" }) });
+}
+
 export function useUpdateProfile() {
   const qc = useQueryClient();
   return useMutation({
