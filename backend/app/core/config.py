@@ -222,7 +222,30 @@ class Settings(BaseSettings):
             errors.append("TOKEN_ENCRYPTION_KEY é obrigatória quando GOOGLE_CLIENT_ID está configurado")
         if self.PAYMENT_PROVIDER == "asaas" and self.ASAAS_ENV == "sandbox":
             errors.append("ASAAS_ENV=sandbox não pode receber pagamentos em produção")
+        if self.PAYMENT_PROVIDER == "mock":
+            errors.append("PAYMENT_PROVIDER=mock não pode ser usado em produção")
         return errors
+
+    def environment_errors(self) -> list[str]:
+        """Servidor publicado em domínio público sem ENV=production deixaria ativas as rotas de simulação de
+        pagamento e desligaria as travas de produção: a API não sobe."""
+        if self.ENV == "production":
+            return []
+        from ipaddress import ip_address
+        from urllib.parse import urlparse
+
+        def is_private(h: str) -> bool:  # rede local de desenvolvimento
+            try:
+                return ip_address(h).is_private
+            except ValueError:
+                return False
+
+        local = ("localhost", "127.0.0.1", "::1", "0.0.0.0", "testserver")
+        public = [u for u in (self.API_PUBLIC_URL, self.FRONTEND_URL)
+                  if (h := (urlparse(u).hostname or "")) and h not in local and not is_private(h) and not h.endswith((".localhost", ".test", ".local"))]
+        if public:
+            return [f"ENV={self.ENV} com endereço público ({', '.join(public)}): use ENV=production"]
+        return []
 
     def asaas_errors(self) -> list[str]:
         """Configuração do Asaas inconsistente: impede o uso do gateway (nunca cai em outro ambiente)."""

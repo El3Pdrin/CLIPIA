@@ -45,7 +45,7 @@ _handler.setFormatter(_JsonFormatter() if settings.LOG_JSON else
 logging.basicConfig(level=settings.LOG_LEVEL.upper(), handlers=[_handler], force=True)
 log = logging.getLogger("api")
 
-_errors = settings.production_errors()
+_errors = settings.production_errors() + settings.environment_errors()
 if _errors:
     raise RuntimeError("Configuração de produção inválida: " + "; ".join(_errors))
 for _w in settings.production_warnings():

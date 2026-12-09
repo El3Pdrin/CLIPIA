@@ -101,3 +101,12 @@ def test_expire_subscriptions_sweep(client):
     s = SessionLocal()
     assert s.get(Subscription, __import__("uuid").UUID(sid)).status == "canceled"
     s.close()
+
+
+def test_public_deploy_requires_production_env_and_real_payments():
+    assert Settings(ENV="development", _env_file=None).environment_errors() == []
+    errs = Settings(ENV="development", _env_file=None, API_PUBLIC_URL="https://api.clipia.com.br").environment_errors()
+    assert errs and "ENV=production" in errs[0]
+    assert Settings(ENV="production", _env_file=None, API_PUBLIC_URL="https://api.clipia.com.br").environment_errors() == []
+    prod = Settings(ENV="production", _env_file=None, PAYMENT_PROVIDER="mock")
+    assert any("PAYMENT_PROVIDER=mock" in e for e in prod.production_errors())

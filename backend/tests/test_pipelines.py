@@ -209,3 +209,61 @@ def test_clips_process_uses_quoted_source_and_upload_blocked_while_busy(client):
     with SessionLocal() as db:
         assert db.query(VideoAsset).filter_by(project_id=uuid.UUID(p["id"]), kind="source").count() == n_src
     assert os.environ.get("ENV") == "test"
+
+
+def test_paid_jobs_blocked_while_project_busy_and_render_uses_processed_source(client):
+    import uuid
+    from app.core.db import SessionLocal
+    from app.models import GenerationJob
+    u, h = make_user(balance=200)
+    pid, _ = _story(client, h, 30)
+    with SessionLocal() as db:
+        db.add(GenerationJob(user_id=u.id, project_id=uuid.UUID(pid), type="story_generate", status="queued", cost_credits=0,
+                             params={}, idempotency_key="busy-gen"))
+        db.commit()
+    r = client.post(f"{API}/stories/projects/{pid}/generate", headers={**h, "Idempotency-Key": "g2"})
+    assert r.status_code == 409 and r.json()["code"] == "project_busy"
+    r = client.post(f"{API}/stories/projects/{pid}/edits", json={"edit_type": "full"}, headers=h)
+    assert r.status_code == 409
+    assert client.get(f"{API}/credits/wallet", headers=h).json()["balance"] == 200
+    # clips: render de um corte usa o vídeo que foi processado, não o último enviado
+    p = client.post(f"{API}/projects", json={"type": "clips", "title": "Podcast"}, headers=h).json()
+    first = client.post(f"{API}/clips/projects/{p['id']}/upload", files={"file": ("a.mp4", FAKE_MP4, "video/mp4")}, headers=h).json()
+    opts = {"clip_count": 3, "aspect": "9:16", "min_seconds": 10, "max_seconds": 30}
+    assert client.post(f"{API}/clips/projects/{p['id']}/process", json=opts, headers=h).json()["status"] == "succeeded"
+    client.post(f"{API}/clips/projects/{p['id']}/upload", files={"file": ("b.mp4", FAKE_MP4, "video/mp4")}, headers=h)
+    clip = [s for s in client.get(f"{API}/projects/{p['id']}", headers=h).json()["scenes"] if s["kind"] == "clip"][0]
+    client.patch(f"{API}/clips/clips/{clip['id']}", json={"caption": "Nova"}, headers=h)
+    r = client.post(f"{API}/clips/clips/{clip['id']}/render", headers=h).json()
+    assert r["status"] == "succeeded"
+    with SessionLocal() as db:
+        assert db.get(GenerationJob, uuid.UUID(r["id"])).params["source_asset_id"] == first["id"]
+
+
+def test_reaper_requeues_stuck_queued_jobs_and_refunds_after_24h(client, monkeypatch):
+    import uuid
+    from datetime import timedelta
+    from app.core.db import SessionLocal
+    from app.models import GenerationJob, VideoProject, utcnow
+    from app.services import credits, jobs
+    u, h = make_user(balance=100)
+    with SessionLocal() as db:
+        proj = VideoProject(user_id=u.id, type="stories", title="t", status="processing")
+        db.add(proj)
+        db.flush()
+        old, recent = uuid.uuid4(), uuid.uuid4()
+        for jid, age in ((old, timedelta(hours=25)), (recent, timedelta(minutes=20))):
+            db.add(GenerationJob(id=jid, user_id=u.id, project_id=proj.id, type="story_generate", status="queued", cost_credits=10,
+                                 params={}, idempotency_key=f"stuck-{jid.hex}", created_at=utcnow() - age))
+            db.flush()
+            credits.reserve(db, user_id=u.id, job_id=jid, amount=10, description="x")
+        db.commit()
+    sent = []
+    monkeypatch.setattr(jobs, "enqueue", lambda jid: sent.append(jid))
+    jobs.reap_stale_jobs()
+    with SessionLocal() as db:
+        j = db.get(GenerationJob, old)
+        assert j.status == "failed" and j.refund_status == "refunded"
+        assert db.get(GenerationJob, recent).status == "queued"
+    assert sent == [recent]
+    assert client.get(f"{API}/credits/wallet", headers=h).json()["balance"] == 90

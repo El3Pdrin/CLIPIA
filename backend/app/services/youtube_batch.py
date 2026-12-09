@@ -11,6 +11,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -254,9 +255,20 @@ def delete(db: Session, b: YoutubeBatchJob) -> None:
 
 
 # ---------- execução ----------
+def _item_key(it: YoutubeBatchItem) -> str:
+    return f"ytbatch:{it.id}:{it.attempts}"
+
+
 def _sync_item(db: Session, it: YoutubeBatchItem) -> None:
-    if it.status != "running" or not it.job_id:
+    if it.status != "running":
         return
+    if not it.job_id:  # job criado (commit) mas o vínculo não chegou a ser gravado: recupera pela chave determinística
+        job = db.scalar(select(GenerationJob).where(GenerationJob.user_id == db.get(YoutubeBatchJob, it.batch_id).user_id,
+                                                    GenerationJob.idempotency_key == _item_key(it)))
+        if job is None:
+            it.status = "pending"
+            return
+        it.job_id, it.project_id = job.id, job.project_id
     job = db.get(GenerationJob, it.job_id)
     if job is None:
         it.status, it.error_message = "failed", "A tarefa de produção não foi encontrada."
@@ -288,9 +300,17 @@ def _start_item(db: Session, b: YoutubeBatchJob, it: YoutubeBatchItem):
 
     user = db.get(User, b.user_id)
     cfg = BatchConfig(**b.config)
-    it.attempts += 1
+    # Chamado com o lote travado (FOR UPDATE): o item passa a "running" na MESMA transação que cria o job e a
+    # reserva (create_job faz o commit), então outro advance concorrente nunca inicia o mesmo item duas vezes.
     item_id, batch_id = it.id, b.id
-    db.commit()
+    db.flush()
+    claimed = db.execute(sql_update(YoutubeBatchItem).where(YoutubeBatchItem.id == item_id, YoutubeBatchItem.status == "pending")
+                         .values(status="running", attempts=YoutubeBatchItem.attempts + 1, job_id=None, error_message=None)
+                         .execution_options(synchronize_session=False)).rowcount
+    if not claimed:
+        db.rollback()
+        return None
+    db.refresh(it)
     try:
         data = prod.ProductionIn(mode="automatic", theme=it.theme, idea_id=it.idea_id, channel_id=b.channel_id,
                                  template_id=cfg.template_id, style_key=cfg.style_key, duration_seconds=cfg.duration_seconds,
@@ -299,7 +319,7 @@ def _start_item(db: Session, b: YoutubeBatchJob, it: YoutubeBatchItem):
         project = prod.create(db, user, data)
         project.settings = {**project.settings, "batch_id": str(batch_id)}
         db.flush()
-        job, _ = prod.start_auto(db, user, project, key=f"ytbatch:{item_id}:{it.attempts}",
+        job, _ = prod.start_auto(db, user, project, key=_item_key(it),
                                  extra_params={"batch_item_id": str(item_id), "batch_id": str(batch_id)})
     except InsufficientCredits:
         db.rollback()
@@ -334,13 +354,14 @@ def advance(db: Session, batch_id) -> None:
         for it in items:
             _sync_item(db, it)
         _finish_if_done(db, b)
-        db.commit()
         if b.status != "running" or any(i.status == "running" for i in items):
+            db.commit()
             return
         nxt = next((i for i in items if i.status == "pending"), None)
         if nxt is None:
+            db.commit()
             return
-        job = _start_item(db, b, nxt)
+        job = _start_item(db, b, nxt)  # mantém o lock do lote até o commit que cria o job
         if job is not None:
             enqueue(job.id)  # em modo eager executa aqui mesmo; no Celery, o próximo item sai quando este terminar
             db.expire_all()

@@ -77,3 +77,17 @@ def test_logout_clears_session_cookie(client):
     r = client.post(f"{API}/auth/logout")
     assert r.status_code == 204 and "access_token=" in r.headers["set-cookie"] and "max-age=0" in r.headers["set-cookie"].lower()
     assert client.get(f"{API}/auth/me").status_code == 401
+
+
+def test_welcome_credits_once_per_mailbox(client):
+    def reg(email):
+        r = client.post(f"{API}/auth/register", json={"email": email, "password": "senha1234", "name": "Xu", "accept_terms": True})
+        assert r.status_code == 201, r.text
+        client.cookies.clear()
+        return r.json()["user"]["balance"]
+
+    assert reg("joao.silva@gmail.com") == 30
+    assert reg("joaosilva+promo@gmail.com") == 0  # mesma caixa de entrada: sem novo bônus
+    assert reg("j.o.a.o.silva@googlemail.com") == 0
+    assert reg("joao.silva@empresa.com") == 30
+    assert reg("joao.silva+2@empresa.com") == 0

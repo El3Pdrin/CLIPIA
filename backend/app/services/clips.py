@@ -17,7 +17,7 @@ from app.media import ffmpeg
 from app.models import GenerationJob, User, VideoAsset, VideoEdit, VideoProject, VideoScene
 from app.providers import registry
 from app.services import pricing
-from app.services.jobs import add_log, create_job, set_stage
+from app.services.jobs import add_log, assert_project_idle, create_job, set_stage
 
 ALLOWED = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska"}
 
@@ -53,6 +53,13 @@ def _assert_idle(db: Session, project: VideoProject) -> None:
                                                     GenerationJob.status.in_(("queued", "running"))).limit(1))
     if busy is not None:
         raise Conflict("Já existe um processamento em andamento neste projeto. Aguarde a conclusão.", code="project_busy")
+
+
+def processed_source(db: Session, project: VideoProject) -> VideoAsset:
+    """Vídeo de onde os cortes atuais foram extraídos (não o último enviado)."""
+    sid = (project.settings or {}).get("clips_source_asset_id")
+    a = db.get(VideoAsset, uuid.UUID(sid)) if sid else None
+    return a if a is not None and a.project_id == project.id and a.kind == "source" else source_asset(db, project)
 
 
 def upload_source(db: Session, user: User, project: VideoProject, file: UploadFile) -> VideoAsset:
@@ -163,6 +170,7 @@ def start_process(db: Session, user: User, project: VideoProject, options: dict,
     if options["max_seconds"] < options["min_seconds"]:
         raise UserInputError("Duração máxima deve ser maior que a mínima")
     registry.assert_enabled(db, "transcription", "llm", "storage")
+    assert_project_idle(db, user, project, idem_key)
     tr = registry.get_transcription()
     if not tr.configured():
         raise ProviderNotConfigured("Transcrição aguardando configuração")
@@ -261,6 +269,8 @@ def handle_process(db: Session, job: GenerationJob) -> None:
     try:
         set_stage(db, job, "download", 5, "Preparando vídeo de origem")
         src, src_path = _load_inputs(db, job, project, work)
+        # cortes deste processamento pertencem a este vídeo: renders posteriores usam sempre a mesma origem
+        project.settings = {**(project.settings or {}), "clips_source_asset_id": str(src.id)}
 
         set_stage(db, job, "transcribe", 15, "Transcrevendo áudio")
         tr = registry.get_transcription()
@@ -335,7 +345,7 @@ def plan_clip_edit(db: Session, sc: VideoScene, project: VideoProject, data: dic
     if start is None or end is None:
         raise UserInputError("Intervalo inválido")
     if (start, end) != (sc.start_seconds, sc.end_seconds):
-        dur = source_asset(db, project).duration_seconds or 0
+        dur = processed_source(db, project).duration_seconds or 0
         if end <= start or end - start < 3 or end - start > 180 or (dur and end > dur + 0.01):
             raise UserInputError("Intervalo inválido: o corte deve ter entre 3s e 180s dentro do vídeo")
         changes |= {"start_seconds": start, "end_seconds": end, "duration_seconds": end - start}
@@ -370,10 +380,14 @@ def apply_clip_edit(db: Session, user: User, sc: VideoScene, project: VideoProje
 
 def start_render(db: Session, user: User, sc: VideoScene, project: VideoProject, idem_key: str):
     registry.assert_enabled(db, "storage")
+    # bloqueia durante o processamento do projeto ou um render da mesma cena (cortes diferentes podem renderizar juntos)
+    assert_project_idle(db, user, project, idem_key, types=("clips_process", "clips_import", "clips_render"), scene_id=sc.id)
     ensure_render_available()
     cost = pricing.edit_prices()["clip_trim"] if "trim" in (sc.dirty or []) else 0
+    src = processed_source(db, project)
     job, created = create_job(db, user=user, project=project, type_="clips_render", cost=cost,
-                              params={"scene_id": str(sc.id), "reprocess": sc.dirty or []}, idem_key=idem_key,
+                              params={"scene_id": str(sc.id), "reprocess": sc.dirty or [], "source_asset_id": str(src.id)},
+                              idem_key=idem_key,
                               is_mock=registry.get_transcription().is_mock)
     if created:
         db.add(VideoEdit(project_id=project.id, user_id=user.id, scene_id=sc.id, edit_type="clip_render",

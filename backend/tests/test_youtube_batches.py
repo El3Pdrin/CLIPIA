@@ -126,3 +126,30 @@ def test_pause_reorder_cancel_and_isolation(client, monkeypatch):
     assert client.delete(f"{B}/{b['id']}", headers=h).status_code == 204
     with SessionLocal() as db:  # a produção concluída continua em Meus Projetos
         assert db.query(VideoProject).filter(VideoProject.user_id == user.id, VideoProject.deleted_at.is_(None)).count() == 1
+
+
+def test_item_is_claimed_once_and_lost_job_link_is_recovered(client, monkeypatch):
+    from app.models import GenerationJob, YoutubeBatchJob
+    from app.services import jobs, youtube_batch as yb
+    cost = _cost()
+    u, h = make_user(balance=cost * 3)
+    b = _new(client, h, themes=["Os mistérios de Saturno"])
+    monkeypatch.setattr(jobs, "enqueue", lambda jid: None)
+    with SessionLocal() as other:  # outra chamada que já tinha lido o item como pendente
+        ob = other.get(YoutubeBatchJob, uuid.UUID(b["id"]))
+        oit = yb.items_of(other, ob)[0]
+        assert oit.status == "pending"
+        other.expunge_all()
+        other.rollback()
+        assert client.post(f"{B}/{b['id']}/start", json={"strategy": "all"}, headers=h).status_code == 200
+        assert yb._start_item(other, other.get(YoutubeBatchJob, ob.id), oit) is None
+    with SessionLocal() as db:
+        assert db.query(GenerationJob).filter_by(user_id=u.id).count() == 1
+        it = db.query(YoutubeBatchItem).filter_by(batch_id=uuid.UUID(b["id"])).one()
+        jid, it.job_id = it.job_id, None
+        db.commit()
+        yb.advance(db, uuid.UUID(b["id"]))
+        db.refresh(it)
+        assert it.job_id == jid and it.status == "running"
+        assert db.query(GenerationJob).filter_by(user_id=u.id).count() == 1
+    assert _balance(u.id) == cost * 2

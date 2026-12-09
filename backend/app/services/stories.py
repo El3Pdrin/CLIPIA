@@ -18,7 +18,7 @@ from app.models import GenerationJob, User, VideoAsset, VideoCharacter, VideoEdi
 from app.providers import registry
 from app.schemas import StoryScript
 from app.services import cost_engine, pricing
-from app.services.jobs import add_log, create_job, set_stage
+from app.services.jobs import add_log, assert_project_idle, create_job, set_stage
 
 
 def _work_dir(job_id) -> str:
@@ -218,6 +218,7 @@ def start_generate(db: Session, user: User, project: VideoProject, idem_key: str
     if not scenes:
         raise UserInputError("O projeto ainda não tem roteiro")
     _check_scenes(project, scenes)
+    assert_project_idle(db, user, project, idem_key)
     registry.assert_enabled(db, "image", "animation", "tts", "storage")
     is_mock = _ensure_generation_providers()
     est = estimate(project, len(story_scenes(db, project)))
@@ -244,6 +245,7 @@ def plan_edit(db: Session, project: VideoProject, edit_type: str, scene_id) -> t
 
 
 def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, scene_id, payload: dict, idem_key: str):
+    assert_project_idle(db, user, project, idem_key)  # antes de aplicar a edição nas cenas
     cost, reprocess, _ = plan_edit(db, project, edit_type, scene_id)
     registry.assert_enabled(db, "image", "animation", "tts", "storage")
     is_mock = _ensure_generation_providers()

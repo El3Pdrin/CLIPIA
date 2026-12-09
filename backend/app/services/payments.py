@@ -3,7 +3,7 @@
 import calendar
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -110,11 +110,25 @@ def _event(p: Payment, kind: str, **data) -> None:
     p.events = [*(p.events or []), {"ts": utcnow().isoformat(), "kind": kind, **data}][-50:]
 
 
+CALL_WINDOW = timedelta(seconds=120)
+
+
+def provider_call_in_progress(events: list | None) -> bool:
+    """Há uma criação no provedor iniciada há pouco e ainda sem resposta? (evita cobrança/assinatura em dobro)"""
+    last = (events or [{}])[-1]
+    return last.get("kind") == "creating" and datetime.fromisoformat(last["ts"]) > utcnow() - CALL_WINDOW
+
+
 def create_checkout(db: Session, user: User, package_id: str, method: str, idem_key: str, cpf_cnpj: str | None = None) -> Payment:
     key = (idem_key or str(uuid.uuid4()))[:100]
-    existing = db.scalar(select(Payment).where(Payment.user_id == user.id, Payment.idempotency_key == key))
+    existing = db.scalar(select(Payment).where(Payment.user_id == user.id, Payment.idempotency_key == key).with_for_update())
     if existing:
-        return existing
+        if provider_call_in_progress(existing.events):
+            raise Conflict("Sua cobrança está sendo criada. Aguarde alguns segundos e tente novamente.")
+        last = (existing.events or [{}])[-1].get("kind")
+        if last not in ("creating", "create_failed"):
+            return existing
+        # a tentativa anterior não chegou a criar a cobrança: refaz no MESMO registro (mesma chave, mesmo valor)
     pkg = pricing.get_package(package_id)
     if pricing.value("ADDON_REQUIRES_SUBSCRIPTION"):
         sub = db.scalar(select(Subscription).where(Subscription.user_id == user.id))
@@ -125,16 +139,31 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
     if method == "boleto" and provider.name != "asaas":
         raise UserInputError("Boleto indisponível neste meio de pagamento")
     customer_id = ensure_customer(db, user, provider, cpf_cnpj)
-    p = Payment(user_id=user.id, provider=provider.name, method=method, package_id=pkg["id"], credits=pkg["credits"],
-                amount_cents=pkg["price_cents"], status="pending", idempotency_key=key, is_test=is_test_mode(provider), events=[])
-    db.add(p)
+    fields = dict(provider=provider.name, method=method, package_id=pkg["id"], credits=pkg["credits"],
+                  amount_cents=pkg["price_cents"], status="pending", is_test=is_test_mode(provider))
+    if existing:
+        p = existing
+        for k, v in fields.items():
+            setattr(p, k, v)
+    else:
+        p = Payment(user_id=user.id, idempotency_key=key, events=[], **fields)
+        db.add(p)
+    _event(p, "creating", provider=provider.name)
     try:
-        db.flush()
+        db.commit()  # registro local ANTES da cobrança no provedor: o webhook sempre encontra o pagamento (externalReference)
     except IntegrityError:
         db.rollback()
         return db.scalar(select(Payment).where(Payment.user_id == user.id, Payment.idempotency_key == key))
     extra = {"customer_id": customer_id, "method": method} if provider.needs_customer else {}
-    data = provider.create_checkout(payment=p, package=pkg, payer_email=user.email, **extra)
+    try:
+        data = provider.create_checkout(payment=p, package=pkg, payer_email=user.email, **extra)
+    except Exception:
+        db.rollback()
+        # sem cobrança confirmada pelo provedor: fica recusado (um webhook posterior ainda pode aprová-lo)
+        p.status = "rejected"
+        _event(p, "create_failed", provider=provider.name)
+        db.commit()
+        raise
     p.provider_payment_id = data.get("provider_payment_id")
     p.provider_preference_id = data.get("preference_id")
     p.provider_status = data.get("provider_status")

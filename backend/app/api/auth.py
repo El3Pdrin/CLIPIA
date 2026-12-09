@@ -11,7 +11,7 @@ from app.core.db import get_db
 from app.core.deps import current_user
 from app.core.ratelimit import limiter
 from app.core.security import create_access_token, hash_password, hash_token, new_reset_token, verify_password
-from app.models import Notification, User, UserProfile, utcnow
+from app.models import CreditTransaction, Notification, User, UserProfile, utcnow
 from app.schemas import AuthOut, ChangePasswordIn, ForgotIn, LoginIn, MeOut, ProfileUpdateIn, RegisterIn, ResetIn
 from app.services import credits, pricing
 
@@ -54,12 +54,27 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
     return AuthOut(user=me_out(db, user), access_token=token)
 
 
+GMAIL_DOMAINS = {"gmail.com", "googlemail.com"}
+
+
+def bonus_identity(email: str) -> str:
+    """Identidade do e-mail para bônus: ignora '+apelido' e, no Gmail, os pontos (mesma caixa de entrada)."""
+    local, _, domain = email.lower().strip().partition("@")
+    local = local.split("+", 1)[0]
+    if domain in GMAIL_DOMAINS:
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
 def _grant_welcome(db: Session, user: User) -> None:
-    """Créditos de boas-vindas: uma única vez por e-mail (a chave sobrevive à exclusão/recriação da conta)."""
+    """Créditos de boas-vindas: uma única vez por caixa de e-mail (a chave sobrevive à exclusão/recriação da conta)."""
     amount = pricing.value("WELCOME_CREDITS")
     if amount <= 0:
         return
-    key = f"welcome:{hash_token(user.email)[:40]}"
+    legacy = f"welcome:{hash_token(user.email)[:40]}"  # chave antiga (e-mail literal): continua valendo
+    if db.scalar(select(CreditTransaction.id).where(CreditTransaction.idempotency_key == legacy)):
+        return
+    key = f"welcome:{hash_token(bonus_identity(user.email))[:40]}"
     credits.add_credits(db, user_id=user.id, amount=amount, key=key, type_="welcome", source="welcome",
                         expires_at=credits.days_from_now(pricing.value("WELCOME_CREDITS_VALID_DAYS")),
                         description=f"Créditos de boas-vindas ({amount})")

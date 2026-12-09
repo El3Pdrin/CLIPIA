@@ -380,3 +380,47 @@ def test_change_plan_response_shows_current_and_scheduled_plan(client, asaas):
     # desfazer a troca volta ao valor atual
     s = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h).json()["subscription"]
     assert s["pending_plan"] is None and s["next_charge"]["amount_cents"] == 2990
+
+
+def test_local_payment_recorded_before_provider_and_marked_on_failure(client, asaas):
+    from app.models import Payment
+    u, h = make_user(subscriber=True)
+    body = {"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF}
+    assert client.post(f"{API}/payments/checkout", json=body, headers={**h, "Idempotency-Key": "ok"}).status_code in (200, 201)
+    asaas.down = True
+    r = client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix"}, headers={**h, "Idempotency-Key": "down"})
+    assert r.status_code >= 500
+    with SessionLocal() as db:
+        p = db.query(Payment).filter_by(user_id=u.id, idempotency_key="down").one()
+        assert p.status == "rejected" and any(e.get("kind") == "create_failed" for e in p.events)
+    with SessionLocal() as db:
+        assert db.query(Payment).filter_by(user_id=u.id, status="approved").count() == 0
+    # a tela reutiliza a mesma chave ao tentar de novo: refaz no mesmo registro e gera a cobrança
+    asaas.down = False
+    r = client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix"}, headers={**h, "Idempotency-Key": "down"})
+    assert r.status_code == 201 and r.json()["status"] == "pending" and r.json()["pix_qr_code"], r.text
+    with SessionLocal() as db:
+        assert db.query(Payment).filter_by(user_id=u.id, idempotency_key="down").count() == 1
+
+
+def test_concurrent_creation_never_calls_provider_twice(client, asaas, monkeypatch):
+    """Pedido repetido enquanto o primeiro ainda espera o Asaas: nem cobrança nem assinatura em dobro."""
+    _, h = make_user(subscriber=True)
+    _, hs = make_user()
+    pay = {"url": f"{API}/payments/checkout", "json": {"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF},
+           "headers": {**h, "Idempotency-Key": "dup"}}
+    sub = {"url": f"{API}/subscriptions", "json": {"plan_id": "creator", "billing_cycle": "monthly", "cpf_cnpj": CPF}, "headers": hs}
+    again = []
+    for req, path in ((pay, "/payments"), (sub, "/subscriptions")):
+        orig, seen = asaas.handler, []
+
+        def during(r, orig=orig, seen=seen, req=req, path=path):
+            if r.method == "POST" and r.url.path.endswith(path) and not seen:
+                seen.append(1)
+                again.append(client.post(**req).status_code)
+            return orig(r)
+
+        monkeypatch.setattr(AsaasProvider, "transport", httpx.MockTransport(during))
+        assert client.post(**req).status_code in (200, 201)
+        assert sum(1 for c in asaas.calls if c[:2] == ("POST", path)) == 1
+    assert again == [409, 409]

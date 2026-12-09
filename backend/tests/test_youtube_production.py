@@ -252,3 +252,40 @@ def test_narration_and_render_billed_by_text_not_declared_duration(client):
     minutes = -(-int(n * len(long_text.strip()) / 14) // 60)
     assert voice["credits"] == _price("PRICE_YT_VOICE_PER_MINUTE") * minutes and minutes > 1
     assert render["credits"] == _price("PRICE_YT_RENDER_PER_MINUTE") * minutes
+
+
+def test_technical_failure_after_saved_steps_discards_outputs(client, monkeypatch):
+    """Falha técnica no render depois de gerar imagens/narração: reembolso integral e nada fica disponível de graça."""
+    from app.core.errors import TechnicalError
+    from app.models import VideoAsset
+    from app.services import youtube_production as yp
+    u, h = make_user(balance=1000)
+    pid = _new(client, h, mode="automatic")["id"]
+    _job(client, f"{P}/{pid}/script", h, "s1")
+    quote = client.get(f"{P}/{pid}/quote", params={"step": "produce"}, headers=h).json()["credits"]
+
+    def boom(*a, **kw):
+        raise TechnicalError("render caiu", code="render_failed", stage="render")
+
+    monkeypatch.setattr(yp, "_render", boom)
+    before = _balance(u.id)
+    job = _job(client, f"{P}/{pid}/produce", h, "p-fail")
+    assert job["status"] == "failed" and _balance(u.id) == before
+    d = client.get(f"{P}/{pid}", headers=h).json()
+    assert not any(s["image_url"] for s in d["scenes"])
+    assert client.get(f"{P}/{pid}/quote", params={"step": "produce"}, headers=h).json()["credits"] == quote  # tudo pendente de novo
+    with SessionLocal() as db:
+        assert db.query(VideoAsset).filter(VideoAsset.project_id == uuid.UUID(pid), VideoAsset.kind.in_(("image", "audio"))).count() == 0
+
+
+def test_provider_unavailable_during_job_is_refunded(client, monkeypatch):
+    from app.core.errors import ProviderNotConfigured
+    u, h = make_user(balance=100)
+    pid = _new(client, h)["id"]
+
+    def gone(self, **kw):
+        raise ProviderNotConfigured("LLM aguardando configuração")
+
+    monkeypatch.setattr(type(registry.get_llm()), "generate_youtube_script", gone)
+    job = _job(client, f"{P}/{pid}/script", h, "pnc")
+    assert job["status"] == "failed" and job["failure_kind"] == "technical" and _balance(u.id) == 100

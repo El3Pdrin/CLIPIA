@@ -96,6 +96,8 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
         if sub.plan_id == plan["id"] and sub.billing_cycle == cycle and sub.provider == provider.name \
                 and (sub.checkout_url or provider.is_mock):
             return sub  # idempotente: mesmo plano, mesmo ciclo, mesmo checkout
+        if payments.provider_call_in_progress(sub.events):
+            raise Conflict("Assinatura em criação. Aguarde alguns segundos e tente novamente.")
         if sub.provider_subscription_id:
             try:
                 registry.get_payment().cancel_subscription(sub.provider_subscription_id)
@@ -109,14 +111,21 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
     sub.monthly_credits, sub.amount_cents, sub.is_test = plan["monthly_credits"], amount, payments.is_test_mode(provider)
     sub.provider_subscription_id = sub.provider_status = sub.checkout_url = sub.pending_plan_id = None
     sub.cancel_at_period_end, sub.canceled_at, sub.current_period_end = False, None, None
+    _event(sub, "creating", provider=provider.name)
     try:
-        db.flush()
+        db.commit()  # registro local ANTES da assinatura no provedor (webhooks localizam pela externalReference)
     except IntegrityError:
         db.rollback()
         raise Conflict("Assinatura em criação. Tente novamente.") from None
     extra = {"customer_id": customer_id, "method": method} if provider.needs_customer else {}
-    data = provider.create_subscription(subscription=sub, plan=plan, payer_email=user.email, amount_cents=amount,
-                                        frequency_months=12 if cycle == "annual" else 1, **extra)
+    try:
+        data = provider.create_subscription(subscription=sub, plan=plan, payer_email=user.email, amount_cents=amount,
+                                            frequency_months=12 if cycle == "annual" else 1, **extra)
+    except Exception:
+        db.rollback()
+        _event(sub, "create_failed", provider=provider.name)  # segue pendente; nova tentativa recria o checkout
+        db.commit()
+        raise
     sub.provider_subscription_id = data.get("provider_subscription_id")
     sub.checkout_url = data.get("checkout_url")
     sub.provider_status = data.get("provider_status")
