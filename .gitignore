@@ -19,7 +19,8 @@ client_secret*.json
 *.sqlite
 *.sqlite3
 storage/
-media/
+/media/
+/backend/media/
 *.log
 
 # Dependências e artefatos de build
