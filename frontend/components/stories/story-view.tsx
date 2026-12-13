@@ -12,6 +12,7 @@ import { JobProgressView, JobTracker } from "@/components/job-progress";
 import { ScriptEditor } from "./script-editor";
 import { EditsPanel } from "./edits-panel";
 import { useStoryGenerate, useStoryQuote, useStoryScript } from "@/hooks/use-projects";
+import { usePricing } from "@/hooks/use-credits";
 import { newIdempotencyKey } from "@/lib/api";
 import { isActiveJob } from "@/lib/constants";
 import { formatCredits } from "@/lib/format";
@@ -132,6 +133,7 @@ function RetryScript({ project }: { project: ProjectDetail }) {
 
 export function StoryView({ project }: { project: ProjectDetail }) {
   const [trackJob, setTrackJob] = React.useState<string | null>(null);
+  const scriptLimit = usePricing().data?.free_script_generations_per_project;
   const jobs = [...project.jobs].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const activeJob = jobs.find((j) => isActiveJob(j.status));
   const lastFailed = jobs[0]?.status === "failed" ? jobs[0] : null;
@@ -170,7 +172,7 @@ export function StoryView({ project }: { project: ProjectDetail }) {
               <div className="flex flex-col gap-4">
                 {!busy && <GenerateBox projectId={project.id} onStarted={setTrackJob} />}
                 <Card className="p-5 text-xs text-fg-muted">
-                  Edições no roteiro são gratuitas. Gerações de roteiro usadas: {project.script_generations}.
+                  Gerações de roteiro usadas: {project.script_generations}{scriptLimit != null ? ` de ${scriptLimit}` : ""}. Qualquer custo é exibido antes de confirmar.
                 </Card>
               </div>
             </div>

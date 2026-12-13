@@ -1,7 +1,7 @@
 import { BRAND } from "./config";
 
 export const REFUND_POLICY =
-  "O reembolso de 100% dos créditos é feito somente em caso de falha técnica comprovada (por exemplo, erro no processamento ou em um provedor de IA). Insatisfação com o resultado criativo não gera reembolso — por isso mostramos o custo antes de cada ação e oferecemos edições gratuitas de texto, legenda e música.";
+  "O reembolso de 100% dos créditos é feito somente em caso de falha técnica comprovada (por exemplo, erro no processamento ou em um provedor de IA). Insatisfação com o resultado criativo não gera reembolso — por isso mostramos o custo antes de cada ação, inclusive nas edições.";
 
 export const FAQ: { q: string; a: string }[] = [
   {
@@ -10,7 +10,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Quanto custa gerar uma história?",
-    a: "O custo depende da duração (30s, 60s, 2min ou 5min) e é exibido no assistente antes da geração. A criação e edição do roteiro são gratuitas dentro do limite por projeto.",
+    a: "O custo depende da duração (30s, 60s, 2min ou 5min) e é exibido no assistente antes da geração. O roteiro pode ser gerado até o limite de vezes por projeto e editado manualmente antes da geração do vídeo.",
   },
   {
     q: "Quanto custa transformar um vídeo em clips?",
@@ -22,7 +22,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Editar um clip ou história custa créditos?",
-    a: "Edições de texto, legenda e música são gratuitas. Trocar a imagem de uma cena ou recortar um clip tem custo reduzido, e regenerar a história inteira custa o valor integral. O custo é sempre mostrado antes de salvar.",
+    a: "O custo de editar texto, legenda, música ou a imagem de uma cena e de recortar um clip segue os preços vigentes na plataforma e é sempre mostrado antes de salvar. Regenerar a história inteira custa o valor integral.",
   },
   { q: "Qual é a política de reembolso?", a: REFUND_POLICY },
   {

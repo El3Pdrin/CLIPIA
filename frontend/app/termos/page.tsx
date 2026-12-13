@@ -29,7 +29,7 @@ export default function TermsPage() {
           <li>O uso do serviço é pago com créditos adquiridos em pacotes, via Pix ou cartão.</li>
           <li>Os créditos <strong className="text-fg">não expiram</strong> e não são transferíveis nem conversíveis em dinheiro.</li>
           <li>O custo em créditos de cada ação é exibido antes da confirmação. Ao iniciar um processamento, os créditos ficam reservados e são confirmados ao final.</li>
-          <li>Edições de texto, legenda e música são gratuitas; troca de imagem de cena e recortes têm custo reduzido; regenerar uma história completa custa o valor integral.</li>
+          <li>O consumo de créditos de cada ação, inclusive edições de texto, legenda, música, troca de imagem de cena e recortes, segue os preços vigentes na plataforma no momento da confirmação e pode variar ao longo do tempo. Regenerar uma história completa consome o valor integral.</li>
         </ul>
       </section>
       <section>
