@@ -24,7 +24,7 @@ import {
   useYoutubeChannels,
 } from "@/hooks/use-youtube";
 import { api } from "@/lib/api";
-import { formatDate } from "@/lib/format";
+import { formatCredits, formatDate } from "@/lib/format";
 import type { Quote } from "@/lib/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -265,8 +265,8 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
                   <ul className="space-y-1 text-sm">
                     {quote.data.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-2"><span className="text-fg-muted">{String(b.item)}</span><span>{String(b.credits)}</span></li>)}
                   </ul>
-                  <p className="mt-3 flex justify-between border-t border-line pt-2 font-semibold"><span>Total estimado</span><span>{quote.data.credits}</span></p>
-                  <p className="mt-1 text-xs text-fg-muted">Saldo: {quote.data.balance} créditos.{f.mode !== "automatic" && " Nos modos assistido e personalizado cada etapa é cobrada só quando você a executa, com o custo exibido antes."}</p>
+                  <p className="mt-3 flex justify-between border-t border-line pt-2 font-semibold"><span>Total estimado</span><span>{formatCredits(quote.data.credits)}</span></p>
+                  <p className="mt-1 text-xs text-fg-muted">Saldo: {formatCredits(quote.data.balance)}.{f.mode !== "automatic" && " Nos modos assistido e personalizado cada etapa é cobrada só quando você a executa, com o custo exibido antes."}</p>
                   {!quote.data.sufficient && f.mode === "automatic" && <p className="mt-2 text-xs text-amber-400">Saldo insuficiente para o modo automático. <Link href="/app/creditos" className="font-medium text-brand-light underline">Comprar créditos</Link></p>}
                 </>
               ) : <ErrorAlert error={quote.error} />}

@@ -2,9 +2,11 @@
 import math
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
+from app.core.config import Settings, get_settings
 from app.core.db import SessionLocal
 from app.models import CreditLot, CreditTransaction, Payment, User, utcnow
 from app.services import cost_engine, credits, pricing
@@ -220,3 +222,190 @@ def test_admin_finance_and_permissions(client):
         assert k in f
     bad = client.put(f"{API}/admin/pricing", headers=hadm, json={"story_cost_model": "nao-existe", "reason": "modelo inválido"})
     assert bad.status_code == 422
+
+
+# ---------- consumo aprovado: clipes (mínimo) e Estúdio YouTube ----------
+APPROVED = {"PRICE_CLIPS_MINIMUM": 0, "PRICE_YT_SCRIPT": 10, "PRICE_YT_VOICE_PER_MINUTE": 2, "PRICE_YT_IMAGE_SCENE": 4,
+            "PRICE_YT_THUMBNAIL": 4, "PRICE_YT_METADATA": 3, "PRICE_YT_SCRIPT_TOOL": 2}
+# valores distintos dos aprovados e entre si: um preço trocado ou fixo no código aparece no total
+CUSTOM = {"PRICE_CLIPS_MINIMUM": 9, "PRICE_YT_SCRIPT": 13, "PRICE_YT_VOICE_PER_MINUTE": 7, "PRICE_YT_IMAGE_SCENE": 6,
+          "PRICE_YT_THUMBNAIL": 11, "PRICE_YT_METADATA": 5, "PRICE_YT_SCRIPT_TOOL": 8}
+PROD = f"{API}/youtube/productions"
+
+
+@pytest.fixture
+def fresh_prices():
+    """Sem preços herdados do cache de configurações/painel de outro teste (nem deixados para o próximo)."""
+    get_settings.cache_clear()
+    pricing.invalidate()
+    yield
+    get_settings.cache_clear()
+    pricing.invalidate()
+
+
+def _env(monkeypatch, values):
+    for k, v in values.items():
+        monkeypatch.setenv(k, str(v))
+    get_settings.cache_clear()
+    pricing.invalidate()
+
+
+def _set_admin_prices(client, values):
+    _, hadm = make_user(role="admin")
+    r = client.put(f"{API}/admin/pricing", json={"values": values, "reason": "Ajuste de teste"}, headers=hadm)
+    assert r.status_code == 200, r.text
+
+
+def _production(client, h, **kw):
+    r = client.post(PROD, json={"theme": "Os mistérios de Marte", "mode": "custom", "duration_seconds": 60, **kw}, headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _published(client):
+    """Preços que o frontend lê, no formato das chaves de configuração."""
+    t = client.get(f"{API}/credits/pricing").json()
+    return {"PRICE_CLIPS_MINIMUM": t["clips"]["minimum"],
+            **{k: t["youtube"][k.removeprefix("PRICE_YT_").lower()] for k in APPROVED if k.startswith("PRICE_YT_")}}
+
+
+def test_approved_prices_are_the_defaults_everywhere(client, fresh_prices):
+    assert {k: Settings.model_fields[k].default for k in APPROVED} == APPROVED
+    assert {k: pricing.value(k) for k in APPROVED} == APPROVED
+    assert _published(client) == APPROVED
+    # .env.example nunca pode divergir dos padrões: copiá-lo não muda preço nenhum
+    lines = (Path(__file__).parents[1] / ".env.example").read_text(encoding="utf-8").splitlines()
+    example = dict(ln.split("=", 1) for ln in lines if ln.startswith("PRICE_"))
+    assert set(APPROVED) <= set(example)
+    assert {k: int(v) for k, v in example.items()} == {k: Settings.model_fields[k].default for k in example}
+
+
+def test_price_priority_admin_over_environment_over_default(client, monkeypatch, fresh_prices):
+    _env(monkeypatch, CUSTOM)
+    assert _published(client) == CUSTOM  # ambiente vence o padrão
+    admin = {k: v + 20 for k, v in CUSTOM.items()}
+    _set_admin_prices(client, admin)
+    assert _published(client) == admin  # painel vence o ambiente
+    _set_admin_prices(client, {"PRICE_CLIPS_MINIMUM": 0})
+    assert _published(client) == {**admin, "PRICE_CLIPS_MINIMUM": 0}  # zero do painel é um preço, não "vazio"
+    _set_admin_prices(client, dict.fromkeys(CUSTOM))
+    assert _published(client) == CUSTOM  # removido do painel: volta ao ambiente
+    for k in CUSTOM:
+        monkeypatch.delenv(k)
+    get_settings.cache_clear()
+    assert _published(client) == APPROVED  # sem ambiente: volta ao padrão
+
+
+def _ledger(user_id):
+    with SessionLocal() as db:
+        return db.query(CreditTransaction).filter_by(user_id=user_id).count()
+
+
+@pytest.mark.parametrize("source", ["default", "environment", "admin"])
+def test_youtube_quote_equals_charge_and_retry_never_charges_twice(client, monkeypatch, fresh_prices, source):
+    if source == "environment":
+        _env(monkeypatch, CUSTOM)
+    elif source == "admin":
+        _set_admin_prices(client, CUSTOM)
+    price = APPROVED if source == "default" else CUSTOM
+    render = pricing.value("PRICE_YT_RENDER_PER_MINUTE")
+    u, h = make_user(balance=2000)
+    pid = _production(client, h)
+
+    def step(quote_params, path, expected, body=None):
+        q = client.get(f"{PROD}/{pid}/quote", params=quote_params, headers=h).json()
+        assert q["credits"] == expected == sum(i["credits"] for i in q["breakdown"])
+        before, key = _wallet(client, h)["balance"], {**h, "Idempotency-Key": uuid.uuid4().hex}
+        job = client.post(f"{PROD}/{pid}/{path}", json=body, headers=key).json()
+        assert job["status"] == "succeeded" and job["cost_credits"] == expected, job
+        assert _wallet(client, h)["balance"] == before - expected and _wallet(client, h)["reserved"] == 0
+        entries = _ledger(u.id)
+        assert client.post(f"{PROD}/{pid}/{path}", json=body, headers=key).json()["id"] == job["id"]
+        assert _wallet(client, h)["balance"] == before - expected and _ledger(u.id) == entries  # mesma chave: nada novo
+
+    step({"step": "script"}, "script", price["PRICE_YT_SCRIPT"])
+    step({"step": "tool"}, "script/tool", price["PRICE_YT_SCRIPT_TOOL"], {"action": "grammar", "instruction": ""})
+    n = len(client.get(f"{PROD}/{pid}", headers=h).json()["scenes"])
+    step({"step": "produce"}, "produce", n * price["PRICE_YT_IMAGE_SCENE"] + price["PRICE_YT_VOICE_PER_MINUTE"] + render)
+    step({"step": "produce"}, "produce", render)  # imagens e narração prontas são reaproveitadas, sem nova cobrança
+    scene = client.get(f"{PROD}/{pid}", headers=h).json()["scenes"][0]["id"]
+    step({"step": "scene_image", "scene_id": scene}, f"scenes/{scene}/regenerate", price["PRICE_YT_IMAGE_SCENE"])
+    step({"step": "thumbnail", "count": 3}, "thumbnails/generate", 3 * price["PRICE_YT_THUMBNAIL"], {"count": 3})
+    step({"step": "metadata"}, "metadata", price["PRICE_YT_METADATA"])
+
+
+@pytest.mark.parametrize("source", ["default", "admin"])
+def test_youtube_estimate_matches_automatic_charge(client, fresh_prices, source):
+    if source == "admin":
+        _set_admin_prices(client, CUSTOM)
+    p = APPROVED if source == "default" else CUSTOM
+    _, h = make_user(balance=2000)
+    est = client.get(f"{PROD}/estimate", params={"duration_seconds": 60}, headers=h).json()["credits"]
+    assert est == (p["PRICE_YT_SCRIPT"] + 8 * p["PRICE_YT_IMAGE_SCENE"] + p["PRICE_YT_VOICE_PER_MINUTE"]
+                   + pricing.value("PRICE_YT_RENDER_PER_MINUTE") + p["PRICE_YT_THUMBNAIL"] + p["PRICE_YT_METADATA"])
+    pid = _production(client, h, mode="automatic")
+    assert client.get(f"{PROD}/{pid}/quote", params={"step": "auto"}, headers=h).json()["credits"] == est
+    for _ in range(2):  # clique repetido: um só job, uma só cobrança
+        job = client.post(f"{PROD}/{pid}/auto", headers={**h, "Idempotency-Key": "auto-1"}).json()
+        assert job["status"] == "succeeded" and job["cost_credits"] == est
+        assert _wallet(client, h)["balance"] == 2000 - est
+
+
+def test_technical_failure_refunds_exact_price_even_if_price_changes_meanwhile(client, monkeypatch, fresh_prices):
+    from app.core.errors import ProviderError
+    from app.providers import registry
+    u, h = make_user(balance=100)
+    pid = _production(client, h)
+    reserved = []
+
+    def boom(self, **kw):
+        reserved.append(_wallet(client, h))
+        _set_admin_prices(client, {"PRICE_YT_SCRIPT": 90})  # reajuste durante o processamento
+        raise ProviderError("falha", provider="mock")
+
+    monkeypatch.setattr(type(registry.get_llm()), "generate_youtube_script", boom)
+    job = client.post(f"{PROD}/{pid}/script", headers={**h, "Idempotency-Key": "f1"}).json()
+    w = _wallet(client, h)
+    assert job["status"] == "failed" and job["cost_credits"] == 10
+    assert reserved[0]["balance"] == 90 and reserved[0]["reserved"] == 10
+    assert w["balance"] == 100 and w["reserved"] == 0
+    # repetir a mesma chave depois do reajuste devolve o job original, sem nova cobrança
+    assert client.post(f"{PROD}/{pid}/script", headers={**h, "Idempotency-Key": "f1"}).json()["id"] == job["id"]
+    assert _wallet(client, h)["balance"] == 100
+
+
+@pytest.mark.parametrize("minimum,analysis", [(0, 2), (9, 9)])
+def test_clips_minimum_in_quote_and_charge(client, fresh_prices, minimum, analysis):
+    if minimum:
+        _set_admin_prices(client, {"PRICE_CLIPS_MINIMUM": minimum})
+    _, h = make_user(balance=100)
+    pid = client.post(f"{API}/projects", json={"type": "clips", "title": "Podcast"}, headers=h).json()["id"]
+    mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 2048
+    assert client.post(f"{API}/clips/projects/{pid}/upload", files={"file": ("a.mp4", mp4, "video/mp4")}, headers=h).status_code == 201
+    opts = {"clip_count": 3, "aspect": "9:16", "min_seconds": 10, "max_seconds": 30}
+    q = client.post(f"{API}/clips/projects/{pid}/quote", json=opts, headers=h).json()
+    assert q["breakdown"][0]["credits"] == analysis  # vídeo de 1 min: 2 créditos/min, ou o mínimo se for maior
+    key = {**h, "Idempotency-Key": "clips-1"}
+    job = client.post(f"{API}/clips/projects/{pid}/process", json=opts, headers=key).json()
+    assert job["status"] == "succeeded"
+    final = client.get(f"{API}/jobs/{job['id']}", headers=h).json()["result"]["final_credits"]
+    assert analysis <= final <= q["credits"] and _wallet(client, h)["balance"] == 100 - final  # nunca acima do orçamento
+    assert client.post(f"{API}/clips/projects/{pid}/process", json=opts, headers=key).json()["id"] == job["id"]
+    assert _wallet(client, h)["balance"] == 100 - final
+
+
+@pytest.mark.parametrize("source", ["default", "admin"])
+def test_factory_quote_uses_same_prices_and_never_charges(client, fresh_prices, source):
+    if source == "admin":
+        _set_admin_prices(client, CUSTOM)
+    p = APPROVED if source == "default" else CUSTOM
+    _, h = make_user(balance=50)
+    steps = [{"key": "script"}, {"key": "metadata"}, {"key": "thumbnail", "quantity": 2}, {"key": "narration", "minutes": 2.5},
+             {"key": "images", "quantity": 5}]
+    r = client.post(f"{API}/credits/factory-quote", headers=h, json={"steps": steps}).json()
+    assert [i["credits"] for i in r["items"]] == [p["PRICE_YT_SCRIPT"], p["PRICE_YT_METADATA"], 2 * p["PRICE_YT_THUMBNAIL"],
+                                                  3 * p["PRICE_YT_VOICE_PER_MINUTE"], 5 * p["PRICE_YT_IMAGE_SCENE"]]
+    assert r["total"] == sum(i["credits"] for i in r["items"])
+    reused = client.post(f"{API}/credits/factory-quote", headers=h, json={"steps": [{**s, "reuse": True} for s in steps]}).json()
+    assert reused["total"] == 0
+    assert _wallet(client, h)["balance"] == 50

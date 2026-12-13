@@ -3,7 +3,7 @@ import { Check, Infinity as InfinityIcon, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatBRL, formatNumber } from "@/lib/format";
+import { formatBRL, formatCredits } from "@/lib/format";
 import type { Package } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +42,7 @@ export function PackagesGrid({
             )}
             <div>
               <h3 className="text-lg font-semibold">{p.name}</h3>
-              <p className="mt-1 text-sm text-fg-muted">{formatNumber(p.credits)} créditos</p>
+              <p className="mt-1 text-sm text-fg-muted">{formatCredits(p.credits)}</p>
             </div>
             <p className="text-3xl font-bold tracking-tight">{formatBRL(p.price_cents)}</p>
             <ul className="flex flex-col gap-2 text-sm text-fg-muted">

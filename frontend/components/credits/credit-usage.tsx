@@ -6,7 +6,7 @@ import { AlertTriangle, BatteryLow, CalendarClock, Gauge, PackagePlus, X } from 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import type { CreditAlertLevel, CreditUsage } from "@/lib/types";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatCredits, formatDate, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export const CREDIT_ALERTS: Record<CreditAlertLevel, { title: string; body: string }> = {
@@ -47,13 +47,13 @@ export function CreditUsageBar({ usage, className }: { usage: CreditUsage; class
           <div>
             <p className="text-sm text-fg-muted">Consumo no ciclo atual</p>
             <p className="text-xl font-bold">
-              {formatNumber(usage.consumed)} <span className="text-sm font-normal text-fg-muted">de {formatNumber(usage.reference)} créditos do plano</span>
+              {formatNumber(usage.consumed)} <span className="text-sm font-normal text-fg-muted">de {formatCredits(usage.reference)} do plano</span>
             </p>
           </div>
         </div>
         <div className="text-left sm:text-right">
           <p className="text-2xl font-bold">{usage.remaining_percent}%</p>
-          <p className="text-xs text-fg-muted">do plano disponível ({formatNumber(usage.available)} créditos)</p>
+          <p className="text-xs text-fg-muted">do plano disponível ({formatCredits(usage.available)})</p>
         </div>
       </div>
       <div
@@ -104,7 +104,7 @@ export function CreditAlertBanner({ usage }: { usage: CreditUsage | null | undef
       <div className="min-w-0 flex-1">
         <p className="font-medium">{msg.title}</p>
         <p className="text-sm text-fg-muted">
-          {msg.body} Restam {formatNumber(usage.available)} de {formatNumber(usage.reference)} créditos do plano.
+          {msg.body} Restam {formatNumber(usage.available)} de {formatCredits(usage.reference)} do plano.
         </p>
       </div>
       <div className="flex items-center gap-2">

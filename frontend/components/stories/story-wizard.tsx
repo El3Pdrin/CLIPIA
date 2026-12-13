@@ -16,7 +16,7 @@ import { useCreateProject } from "@/hooks/use-projects";
 import { useCharacters } from "@/hooks/use-misc";
 import { usePricing } from "@/hooks/use-credits";
 import { api } from "@/lib/api";
-import { FALLBACK_STORY_PRICES, STORY_DURATIONS } from "@/lib/constants";
+import { STORY_DURATIONS } from "@/lib/constants";
 import { formatCredits } from "@/lib/format";
 import type { Job, StoryScriptIn } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -54,7 +54,7 @@ export function StoryWizard() {
   const create = useCreateProject();
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState(false);
-  const prices = pricing.data?.story ?? FALLBACK_STORY_PRICES;
+  const prices = pricing.data?.story ?? {};
   const { register, handleSubmit, formState, control, setValue } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { prompt: "", duration_seconds: 60, style: "cinematográfico", aspect: "9:16", language: "pt-BR", character_ids: [] },

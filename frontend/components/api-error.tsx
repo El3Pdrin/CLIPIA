@@ -2,13 +2,14 @@ import Link from "next/link";
 import { AlertTriangle, Clock, Plug, Wallet } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { formatCredits } from "@/lib/format";
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 402) {
       const b = (error.body ?? {}) as { required?: number; balance?: number };
       return typeof b.required === "number" && typeof b.balance === "number"
-        ? `Saldo insuficiente: esta ação custa ${b.required} créditos e seu saldo é ${b.balance}. Compre créditos ou altere seu plano em Meu Plano.`
+        ? `Saldo insuficiente: esta ação custa ${formatCredits(Number(b.required))} e seu saldo é ${b.balance}. Compre créditos ou altere seu plano em Meu Plano.`
         : "Saldo insuficiente para esta ação. Compre créditos ou altere seu plano em Meu Plano.";
     }
     if (error.status === 503) return "Aguardando configuração do provedor. Tente novamente mais tarde.";

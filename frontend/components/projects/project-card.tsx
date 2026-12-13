@@ -4,7 +4,7 @@ import { Box, Clapperboard, Trash2, TvMinimalPlay } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ProjectStatusBadge } from "@/components/status-badge";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatCredits, formatDate } from "@/lib/format";
 import type { Project } from "@/lib/types";
 
 const YT_STATUS: Record<string, string> = {
@@ -71,7 +71,7 @@ export function ProjectCard({ project, onDelete, layout = "grid" }: { project: P
           </div>
           {(project.credits_used !== undefined || project.youtube_status || project.community_published) && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-              {project.credits_used !== undefined && <span>{formatNumber(project.credits_used)} créditos usados</span>}
+              {project.credits_used !== undefined && <span>{formatCredits(project.credits_used)} {project.credits_used === 1 ? "usado" : "usados"}</span>}
               {!!project.files && <span>{project.files} arquivo(s)</span>}
               {project.youtube_status && YT_STATUS[project.youtube_status] && <span className="text-brand-light">{YT_STATUS[project.youtube_status]}</span>}
               {project.community_published && <span>Na Comunidade</span>}

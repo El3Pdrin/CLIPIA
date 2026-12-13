@@ -8,7 +8,6 @@ export const FALLBACK_PACKAGES: Package[] = [
 ];
 
 export const STORY_DURATIONS = [30, 60, 120, 300] as const;
-export const FALLBACK_STORY_PRICES: Record<string, number> = { "30": 18, "60": 30, "120": 55, "300": 125 };
 
 export const VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm", "video/x-matroska"];
 export const VIDEO_EXTS = [".mp4", ".mov", ".webm", ".mkv"];

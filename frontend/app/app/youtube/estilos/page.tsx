@@ -25,6 +25,7 @@ import {
   useUpdateCustomStyle,
 } from "@/hooks/use-youtube";
 import type { EditingStyle, StyleConfig } from "@/lib/types";
+import { formatCredits } from "@/lib/format";
 
 const TRANSITION: Record<string, string> = {
   corte_seco: "Corte seco", fade: "Fade", zoom: "Zoom", deslize: "Deslize", glitch: "Glitch", whip_pan: "Whip pan", dinamicas: "Dinâmicas",
@@ -226,7 +227,7 @@ function CustomActions({ style, cost, onChanged }: { style: EditingStyle; cost: 
         <DialogContent className="max-w-md">
           <DialogTitle>Criar estilo com IA</DialogTitle>
           <DialogDescription>
-            A IA analisa os quadros da referência e cria um preset original (sem copiar marcas, personagens ou obras). Custo: <b>{cost} créditos</b>, debitados da sua carteira. Em caso de falha técnica, os créditos são devolvidos.
+            A IA analisa os quadros da referência e cria um preset original (sem copiar marcas, personagens ou obras). Custo: <b>{formatCredits(cost)}</b>, debitados da sua carteira. Em caso de falha técnica, os créditos são devolvidos.
           </DialogDescription>
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setConfirm(false)}>Cancelar</Button>
@@ -243,7 +244,7 @@ function CustomActions({ style, cost, onChanged }: { style: EditingStyle; cost: 
                 },
                 onError: (e) => toast.error("Não foi possível analisar", errorMessage(e)),
               })}>
-              Confirmar ({cost} créditos)
+              Confirmar ({formatCredits(cost)})
             </Button>
           </div>
         </DialogContent>

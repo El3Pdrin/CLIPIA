@@ -46,7 +46,7 @@ export default function DashboardPage() {
   const [picker, setPicker] = React.useState(false);
   const s = stats.data;
   const cards = [
-    { icon: Coins, label: "Saldo de créditos", value: me.data?.balance, unit: "créditos disponíveis", href: "/app/creditos", cta: "Ver plano" },
+    { icon: Coins, label: "Saldo de créditos", value: me.data?.balance, unit: me.data?.balance === 1 ? "crédito disponível" : "créditos disponíveis", href: "/app/creditos", cta: "Ver plano" },
     { icon: Scissors, label: "Clipes gerados", value: s?.clips_generated, unit: "cortes prontos", href: "/app/clips", cta: "Criar clipes" },
     { icon: Box, label: "Vídeos 3D criados", value: s?.stories_completed, unit: "vídeos concluídos", href: "/app/stories", cta: "Criar vídeo 3D" },
     {

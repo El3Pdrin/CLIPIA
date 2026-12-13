@@ -12,6 +12,7 @@ import { useProductionAction, useStartProductionJob } from "@/hooks/use-youtube"
 import { api } from "@/lib/api";
 import type { Quote } from "@/lib/types";
 import { useQueryClient } from "@tanstack/react-query";
+import { formatCredits } from "@/lib/format";
 
 /** Etapa cobrada: busca o custo real no backend, pede confirmação e acompanha o job até o fim. */
 export function CostedJobButton({
@@ -37,6 +38,7 @@ export function CostedJobButton({
 
   const openDialog = React.useCallback(async () => {
     setOpen(true);
+    setQuote(null); // nunca confirmar com um orçamento antigo
     setLoadingQuote(true);
     try {
       setQuote(await api<Quote>(`/youtube/productions/${productionId}/quote`, { query: { step, scene_id: sceneId, count } }));
@@ -69,11 +71,11 @@ export function CostedJobButton({
               <ul className="space-y-1">
                 {quote.breakdown.map((b, i) => <li key={i} className="flex justify-between gap-2"><span className="text-fg-muted">{String(b.item)}</span><span>{String(b.credits)}</span></li>)}
               </ul>
-              <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Total</span><span>{quote.credits} créditos</span></p>
-              <p className="mt-1 text-xs text-fg-muted">Saldo atual: {quote.balance} créditos</p>
+              <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Total</span><span>{formatCredits(quote.credits)}</span></p>
+              <p className="mt-1 text-xs text-fg-muted">Saldo atual: {formatCredits(quote.balance)}</p>
               {!quote.sufficient && (
                 <p className="mt-1 text-xs text-amber-400">
-                  Faltam {quote.credits - quote.balance} créditos.{" "}
+                  {quote.credits - quote.balance === 1 ? "Falta" : "Faltam"} {formatCredits(quote.credits - quote.balance)}.{" "}
                   <Link href="/app/creditos" className="font-medium text-brand-light underline">Comprar créditos ou alterar plano</Link>
                 </p>
               )}
@@ -94,7 +96,7 @@ export function CostedJobButton({
                 },
                 onError: (e) => toast.error(`Não foi possível iniciar: ${label}`, errorMessage(e)),
               })}>
-              Confirmar{quote ? ` (${quote.credits} créditos)` : ""}
+              Confirmar{quote ? ` (${formatCredits(quote.credits)})` : ""}
             </Button>
           </div>
         </DialogContent>

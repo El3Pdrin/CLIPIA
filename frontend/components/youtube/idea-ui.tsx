@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { toast } from "@/components/ui/toast";
 import { useAnalyzeIdea, useCreateIdea } from "@/hooks/use-youtube";
 import { useJob } from "@/hooks/use-projects";
-import { formatDate, formatNumber, formatSeconds } from "@/lib/format";
+import { formatCredits, formatDate, formatNumber, formatSeconds } from "@/lib/format";
 import type { IdeaAnalysis, IdeaSearchResult, Opportunity, YoutubeIdea } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -256,7 +256,7 @@ export function AnalysisView({ a, mock }: { a: IdeaAnalysis; mock?: boolean }) {
   );
 }
 
-export function AnalyzeButton({ idea, cost, onDone }: { idea: YoutubeIdea; cost: number; onDone: () => void }) {
+export function AnalyzeButton({ idea, cost, onDone }: { idea: YoutubeIdea; cost: number | undefined; onDone: () => void }) {
   const analyze = useAnalyzeIdea();
   const [jobId, setJobId] = React.useState<string | null>(null);
   const [confirm, setConfirm] = React.useState(false);
@@ -270,7 +270,7 @@ export function AnalyzeButton({ idea, cost, onDone }: { idea: YoutubeIdea; cost:
   if (!idea.reference?.video_id) return null;
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={busy}>
+      <Button size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={busy || cost === undefined}>
         {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
         {busy ? `Analisando${job.data ? ` ${job.data.progress}%` : "…"}` : idea.reference.analysis ? "Analisar de novo" : "Analisar com IA"}
       </Button>
@@ -278,7 +278,7 @@ export function AnalyzeButton({ idea, cost, onDone }: { idea: YoutubeIdea; cost:
         <DialogContent className="max-w-md">
           <DialogTitle>Analisar com IA</DialogTitle>
           <DialogDescription>
-            A IA analisa o vídeo de referência e sugere abordagens originais. Custo: <b>{cost} créditos</b>, debitados da sua carteira. Se houver falha técnica, os créditos são devolvidos.
+            A IA analisa o vídeo de referência e sugere abordagens originais. Custo: <b>{formatCredits(cost ?? 0)}</b>, debitados da sua carteira. Se houver falha técnica, os créditos são devolvidos.
           </DialogDescription>
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setConfirm(false)}>Cancelar</Button>
@@ -299,7 +299,7 @@ export function AnalyzeButton({ idea, cost, onDone }: { idea: YoutubeIdea; cost:
                 })
               }
             >
-              Confirmar ({cost} créditos)
+              Confirmar ({formatCredits(cost ?? 0)})
             </Button>
           </div>
         </DialogContent>

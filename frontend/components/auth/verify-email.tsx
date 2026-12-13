@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/api-error";
 import { toast } from "@/components/ui/toast";
 import { useResendEmail, useVerifyEmail } from "@/hooks/use-auth";
-import { formatNumber } from "@/lib/format";
+import { formatCredits } from "@/lib/format";
 
 /** Confirmação por clique (e não ao abrir): leitores automáticos de e-mail não consomem o link. */
 export function VerifyEmail() {
@@ -19,7 +19,7 @@ export function VerifyEmail() {
       <div className="flex flex-col items-center gap-3 text-center">
         <CheckCircle2 className="size-10 text-emerald-400" />
         <p className="text-sm text-fg-muted">
-          {n > 0 ? `E-mail confirmado! ${formatNumber(n)} créditos foram adicionados à sua conta.` : "Este e-mail já foi confirmado."}
+          {n > 0 ? `E-mail confirmado! ${formatCredits(n)} ${n === 1 ? "foi adicionado" : "foram adicionados"} à sua conta.` : "Este e-mail já foi confirmado."}
         </p>
         <Button asChild>
           <Link href="/app">Ir para o painel</Link>
@@ -47,7 +47,7 @@ export function WelcomeBonusBanner({ credits, email }: { credits?: number; email
         <Gift className="size-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="font-medium">Confirme seu e-mail e ganhe {formatNumber(credits)} créditos</p>
+        <p className="font-medium">Confirme seu e-mail e ganhe {formatCredits(credits)}</p>
         <p className="break-words text-sm text-fg-muted">Enviamos um link para {email}. Não chegou? Veja o spam ou reenvie.</p>
       </div>
       <Button

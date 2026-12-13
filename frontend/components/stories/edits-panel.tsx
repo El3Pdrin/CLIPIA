@@ -8,17 +8,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/select";
 import { ErrorAlert } from "@/components/api-error";
 import { toast } from "@/components/ui/toast";
+import { usePricing } from "@/hooks/use-credits";
 import { useStoryEdit, useStoryEditQuote } from "@/hooks/use-projects";
 import { newIdempotencyKey } from "@/lib/api";
 import { formatCredits } from "@/lib/format";
 import type { EditQuote, Scene, StoryEditType } from "@/lib/types";
 
-const EDIT_TYPES: { value: StoryEditType; label: string; hint: string; needsScene: boolean; field?: string; fieldLabel?: string }[] = [
-  { value: "text", label: "Texto da narração", hint: "Grátis", needsScene: true, field: "narration", fieldLabel: "Nova narração" },
-  { value: "caption", label: "Legenda", hint: "Grátis", needsScene: true, field: "caption", fieldLabel: "Nova legenda" },
-  { value: "music", label: "Música de fundo", hint: "Grátis", needsScene: false, field: "music", fieldLabel: "Estilo da música (ex.: épica, calma, lo-fi)" },
-  { value: "scene_image", label: "Trocar imagem da cena", hint: "A partir de 5 créditos", needsScene: true, field: "visual_prompt", fieldLabel: "Novo prompt visual" },
-  { value: "full", label: "Regenerar história completa", hint: "Custo integral", needsScene: false },
+const EDIT_TYPES: { value: StoryEditType; label: string; needsScene: boolean; field?: string; fieldLabel?: string }[] = [
+  { value: "text", label: "Texto da narração", needsScene: true, field: "narration", fieldLabel: "Nova narração" },
+  { value: "caption", label: "Legenda", needsScene: true, field: "caption", fieldLabel: "Nova legenda" },
+  { value: "music", label: "Música de fundo", needsScene: false, field: "music", fieldLabel: "Estilo da música (ex.: épica, calma, lo-fi)" },
+  { value: "scene_image", label: "Trocar imagem da cena", needsScene: true, field: "visual_prompt", fieldLabel: "Novo prompt visual" },
+  { value: "full", label: "Regenerar história completa", needsScene: false },
 ];
 
 export function EditsPanel({ projectId, scenes, onJobStarted }: { projectId: string; scenes: Scene[]; onJobStarted?: (jobId: string) => void }) {
@@ -32,6 +33,13 @@ export function EditsPanel({ projectId, scenes, onJobStarted }: { projectId: str
   const setQuote = (q: EditQuote | null) => setQuoted(q ? { key: inputKey, quote: q } : null);
   const quoteM = useStoryEditQuote(projectId);
   const edit = useStoryEdit(projectId);
+  const prices = usePricing().data?.edits;
+  // Preços vêm do backend; -1 = custo integral da história.
+  const hint = (t: StoryEditType) => {
+    const n = prices?.[t];
+    if (t === "full") return " — Custo integral";
+    return n === undefined ? "" : ` — ${n === 0 ? "Grátis" : formatCredits(n)}`;
+  };
   const def = EDIT_TYPES.find((t) => t.value === type)!;
 
   const body = () => ({
@@ -66,14 +74,15 @@ export function EditsPanel({ projectId, scenes, onJobStarted }: { projectId: str
         <h3 className="flex items-center gap-2 font-semibold">
           <Wand2 className="size-4 text-brand-light" /> Edições
         </h3>
-        <p className="mt-1 text-xs text-fg-muted">O custo é calculado antes de aplicar. Texto, legenda e música são gratuitos.</p>
+        <p className="mt-1 text-xs text-fg-muted">O custo é calculado antes de aplicar.</p>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="edit-type">Tipo de edição</Label>
         <NativeSelect id="edit-type" value={type} onChange={(e) => setType(e.target.value as StoryEditType)}>
           {EDIT_TYPES.map((t) => (
             <option key={t.value} value={t.value}>
-              {t.label} — {t.hint}
+              {t.label}
+              {hint(t.value)}
             </option>
           ))}
         </NativeSelect>

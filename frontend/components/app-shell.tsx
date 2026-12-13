@@ -44,7 +44,7 @@ import { useLogout, useMe } from "@/hooks/use-auth";
 import { useMarkNotification, useNotifications } from "@/hooks/use-misc";
 import { useMyStats } from "@/hooks/use-projects";
 import { ApiError } from "@/lib/api";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatCredits, formatDateTime, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Me } from "@/lib/types";
 
@@ -312,7 +312,7 @@ function SidebarFooter({ me, onNavigate, collapsed }: { me: Me; onNavigate?: () 
   const initials = (me.profile?.name || me.email).slice(0, 2).toUpperCase();
   if (collapsed) {
     return (
-      <Link href="/app/creditos" title={`${formatNumber(me.balance)} créditos`} aria-label={`Saldo: ${formatNumber(me.balance)} créditos`}
+      <Link href="/app/creditos" title={formatCredits(me.balance)} aria-label={`Saldo: ${formatCredits(me.balance)}`}
         className="flex flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold text-fg transition-colors hover:bg-card">
         <Coins className="size-4 text-brand-light" />
         {formatNumber(me.balance)}
@@ -328,7 +328,7 @@ function SidebarFooter({ me, onNavigate, collapsed }: { me: Me; onNavigate?: () 
         </div>
         <p className="mt-1 flex items-center gap-1.5 text-lg font-semibold">
           <Coins className="size-4 text-brand-light" /> {formatNumber(me.balance)}
-          <span className="text-xs font-normal text-fg-muted">créditos</span>
+          <span className="text-xs font-normal text-fg-muted">{me.balance === 1 ? "crédito" : "créditos"}</span>
         </p>
         <p className="mt-1 text-xs text-fg-muted">
           Consumo (30 dias): {stats.data ? formatNumber(stats.data.credits_consumed_30d) : "—"}

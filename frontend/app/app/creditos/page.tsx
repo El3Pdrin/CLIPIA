@@ -14,7 +14,7 @@ import { SubscriptionPanel } from "@/components/credits/subscription-panel";
 import { CreditUsageBar } from "@/components/credits/credit-usage";
 import { useSubscription, useTransactions, useWallet, type TxFilter } from "@/hooks/use-credits";
 import { cn } from "@/lib/utils";
-import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
+import { formatCredits, formatDate, formatDateTime, formatNumber } from "@/lib/format";
 
 const TX_LABEL: Record<string, string> = {
   purchase: "Pacote adicional",
@@ -79,12 +79,12 @@ export default function CreditsPage() {
           {wallet.data?.next_grant && (
             <span className="flex items-center gap-1.5">
               <CalendarClock className="size-4 text-brand-light" /> Próxima renovação: {formatDate(wallet.data.next_grant.at)} ·{" "}
-              <span className="text-fg">+{formatNumber(wallet.data.next_grant.credits)} créditos</span>
+              <span className="text-fg">+{formatCredits(wallet.data.next_grant.credits)}</span>
             </span>
           )}
           {b?.next_expiration && (
             <span>
-              {formatNumber(b.next_expiration.credits)} créditos vencem em {formatDate(b.next_expiration.at)} (usados primeiro)
+              {formatCredits(b.next_expiration.credits)} {b.next_expiration.credits === 1 ? "vence" : "vencem"} em {formatDate(b.next_expiration.at)} (usados primeiro)
             </span>
           )}
         </div>

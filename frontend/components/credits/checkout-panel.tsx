@@ -13,7 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { invalidateBalance, useBillingProfile, useCheckout, useMockApprove, usePackages, usePayment } from "@/hooks/use-credits";
 import { newIdempotencyKey } from "@/lib/api";
 import { FALLBACK_PACKAGES } from "@/lib/constants";
-import { formatBRL, formatNumber } from "@/lib/format";
+import { formatBRL, formatCredits } from "@/lib/format";
 import type { PayMethod, Payment } from "@/lib/types";
 
 function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => void }) {
@@ -28,7 +28,7 @@ function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => vo
     if (approved && !wasApproved.current) {
       wasApproved.current = true;
       invalidateBalance(qc);
-      toast.success("Pagamento aprovado!", `${formatNumber(payment.credits)} créditos adicionados.`);
+      toast.success("Pagamento aprovado!", `${formatCredits(payment.credits)} ${payment.credits === 1 ? "adicionado" : "adicionados"}.`);
     }
   }, [approved, payment.credits, qc]);
 
@@ -51,7 +51,7 @@ function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => vo
             Pagamento {payment.method === "pix" ? "via Pix" : payment.method === "boleto" ? "por boleto" : "com cartão"}
           </h2>
           <p className="text-sm text-fg-muted">
-            {formatNumber(payment.credits)} créditos · {formatBRL(payment.amount_cents)}
+            {formatCredits(payment.credits)} · {formatBRL(payment.amount_cents)}
           </p>
         </div>
         <PaymentStatusBadge status={payment.status} />
@@ -187,7 +187,7 @@ export function CheckoutPanel() {
           <p className="text-sm text-fg-muted">
             {pkg ? (
               <>
-                Total: <span className="font-semibold text-fg">{formatBRL(pkg.price_cents)}</span> · {formatNumber(pkg.credits)} créditos
+                Total: <span className="font-semibold text-fg">{formatBRL(pkg.price_cents)}</span> · {formatCredits(pkg.credits)}
               </>
             ) : (
               "Selecione um pacote acima."

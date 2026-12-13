@@ -217,7 +217,7 @@ function SearchTab({ niches }: { niches: string[] }) {
 
 function IdeaRow({ idea, cost, channels, onRemove }: {
   idea: YoutubeIdea;
-  cost: number;
+  cost: number | undefined;
   channels: { id: string; title: string }[];
   onRemove: () => void;
 }) {
@@ -283,7 +283,7 @@ function IdeaRow({ idea, cost, channels, onRemove }: {
   );
 }
 
-function SavedTab({ cost, onSearch }: { cost: number; onSearch: () => void }) {
+function SavedTab({ cost, onSearch }: { cost: number | undefined; onSearch: () => void }) {
   const q = useIdeas();
   const channels = useYoutubeChannels();
   const del = useDeleteIdea();
@@ -359,7 +359,7 @@ export default function IdeasPage() {
 
       <div className="mt-5">
         {tab === "saved" ? (
-          <SavedTab cost={cfg.data?.analysis_cost ?? 0} onSearch={() => setTab("search")} />
+          <SavedTab cost={cfg.data?.analysis_cost} onSearch={() => setTab("search")} />
         ) : cfg.isLoading ? (
           <Skeleton className="h-40 rounded-2xl" />
         ) : cfg.data && !cfg.data.available ? (

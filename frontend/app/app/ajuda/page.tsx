@@ -20,8 +20,8 @@ export default function HelpPage() {
             <li>Os créditos do plano se acumulam enquanto a assinatura estiver ativa.</li>
             <li>O custo aparece antes de cada ação.</li>
             <li>Créditos ficam reservados durante o processamento e são confirmados ao final.</li>
-            <li>Roteiro, texto, legenda e música: grátis.</li>
-            <li>Troca de imagem de cena: a partir de 5 créditos.</li>
+            <li>No Vídeo 3D, criar o roteiro é grátis dentro do limite por projeto.</li>
+            <li>Trocar texto, legenda, música ou imagem de uma cena: o custo aparece antes de aplicar.</li>
             <li>Regenerar a história completa: custo integral.</li>
           </ul>
         </Card>

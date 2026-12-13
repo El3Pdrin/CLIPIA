@@ -9,7 +9,7 @@ import { BillingToggle } from "@/components/pricing/billing-toggle";
 import { useFreePlan, usePackages, usePlans, usePricing } from "@/hooks/use-credits";
 import { FALLBACK_PACKAGES } from "@/lib/constants";
 import { REFUND_POLICY } from "@/lib/faq";
-import { formatBRL, formatNumber } from "@/lib/format";
+import { formatBRL, formatCredits, formatNumber } from "@/lib/format";
 import type { BillingCycle, FreePlan, Plan } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +61,7 @@ function FreeCard({ plan }: { plan: FreePlan }) {
       <p className="mt-4 flex items-baseline gap-1">
         <span className="text-4xl font-semibold tracking-tight text-white">{plan.price_label}</span>
       </p>
-      <p className="mt-1 text-sm text-[#A5A0AA]">{formatNumber(plan.welcome_credits)} créditos de boas-vindas, uma única vez</p>
+      <p className="mt-1 text-sm text-[#A5A0AA]">{formatCredits(plan.welcome_credits)} de boas-vindas, uma única vez</p>
       <div className="my-6 h-px bg-gradient-to-r from-transparent via-[#25113D] to-transparent" />
       <ul className="flex-1 space-y-3 text-sm">
         {plan.features.map((f) => <Feature key={f}>{f}</Feature>)}
@@ -106,7 +106,7 @@ function PlanCard({ plan, cycle }: { plan: Plan; cycle: BillingCycle }) {
           <>cobrança mensal</>
         )}
       </p>
-      <p className="mt-2 text-sm font-medium text-white">{formatNumber(plan.monthly_credits)} créditos por mês</p>
+      <p className="mt-2 text-sm font-medium text-white">{formatCredits(plan.monthly_credits)} por mês</p>
       <div className="my-6 h-px bg-gradient-to-r from-transparent via-[#25113D] to-transparent" />
       <ul className="flex-1 space-y-3 text-sm">
         {plan.features.map((f) => <Feature key={f}>{f}</Feature>)}
@@ -205,7 +205,7 @@ function AddonPackages() {
       {pkgs.map((k) => (
         <div key={k.id} className="rounded-2xl border border-[#25113D] bg-[#0D0912] p-5">
           <p className="text-sm font-medium text-[#B77AFF]">{k.name}</p>
-          <p className="mt-2 text-2xl font-semibold text-white">{formatNumber(k.credits)} créditos</p>
+          <p className="mt-2 text-2xl font-semibold text-white">{formatCredits(k.credits)}</p>
           <p className="mt-1 text-sm text-white/90">{k.price_label}</p>
           <p className="mt-1 text-xs text-[#A5A0AA]">{formatBRL(Math.round(k.price_per_credit_cents))} por crédito</p>
         </div>
@@ -221,21 +221,21 @@ function ConsumptionTable() {
   const sub = pricing.data?.subtitles;
   if (!c || !y) return null;
   const rows: [string, string][] = [
-    ["AI Clips · análise do vídeo", `${c.per_source_minute} créditos/min`],
-    ["AI Clips · geração de corte", `${c.per_cut ?? 0} créditos/corte`],
-    ["AI Clips · legendas automáticas", `${c.captions_per_minute ?? 0} crédito/min de corte`],
-    ["AI Clips · legendas personalizadas", `+${c.custom_captions_per_cut ?? 0} créditos/corte`],
-    ["AI Clips · redimensionamento", `${c.resize_per_cut ?? 0} crédito/corte`],
+    ["AI Clips · análise do vídeo", `${formatCredits(c.per_source_minute)}/min${c.minimum ? ` (mínimo ${formatCredits(c.minimum)})` : ""}`],
+    ["AI Clips · geração de corte", `${formatCredits(c.per_cut ?? 0)}/corte`],
+    ["AI Clips · legendas automáticas", `${formatCredits(c.captions_per_minute ?? 0)}/min de corte`],
+    ["AI Clips · legendas personalizadas", `+${formatCredits(c.custom_captions_per_cut ?? 0)}/corte`],
+    ["AI Clips · redimensionamento", `${formatCredits(c.resize_per_cut ?? 0)}/corte`],
     ["AI Clips · exportação simples", "Grátis"],
-    ["Roteiro com IA", `${y.script} ${y.script === 1 ? "crédito" : "créditos"}`],
-    ["Título e descrição", `${y.metadata} ${y.metadata === 1 ? "crédito" : "créditos"}`],
-    ["Thumbnail com IA", `${y.thumbnail} créditos`],
-    ["Narração com IA", `${y.voice_per_minute} créditos/min`],
-    ["Imagem com IA", `${y.image_scene} créditos`],
+    ["Roteiro com IA", formatCredits(y.script)],
+    ["Título e descrição", formatCredits(y.metadata)],
+    ["Thumbnail com IA", formatCredits(y.thumbnail)],
+    ["Narração com IA", `${formatCredits(y.voice_per_minute)}/min`],
+    ["Imagem com IA", formatCredits(y.image_scene)],
     ...(sub
       ? ([
-          ["Legendas", `${sub.per_minute} crédito/min`],
-          ["Tradução de legendas", `${sub.translation_per_minute} crédito/min`],
+          ["Legendas", `${formatCredits(sub.per_minute)}/min`],
+          ["Tradução de legendas", `${formatCredits(sub.translation_per_minute)}/min`],
         ] as [string, string][])
       : []),
     ["AI Video 3D", "Variável: orçamento exibido antes de gerar"],

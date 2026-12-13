@@ -11,7 +11,7 @@ import { toast } from "@/components/ui/toast";
 import { NativeSelect } from "@/components/ui/select";
 import { BillingToggle } from "@/components/pricing/billing-toggle";
 import { useBillingProfile, useCancelSubscription, useChangePlan, useMockSubscriptionCharge, usePlans, useSubscribe, useSubscription } from "@/hooks/use-credits";
-import { formatBRL, formatDate, formatNumber } from "@/lib/format";
+import { formatBRL, formatCredits, formatDate } from "@/lib/format";
 import type { BillingCycle, PayMethod, Subscription } from "@/lib/types";
 import { BillingFields, documentOk } from "@/components/credits/billing-fields";
 import { cn } from "@/lib/utils";
@@ -61,12 +61,12 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
             {isMock && <Badge variant="warning">teste</Badge>}
           </div>
           <p className="mt-1 text-sm text-fg-muted">
-            {formatNumber(sub.monthly_credits)} créditos por mês · {sub.price_label}/{annual ? "ano" : "mês"}
+            {formatCredits(sub.monthly_credits)} por mês · {sub.price_label}/{annual ? "ano" : "mês"}
             {annual && " (cobrança anual, créditos liberados mês a mês)"}
           </p>
           {sub.next_grant && !sub.cancel_at_period_end && (
             <p className="mt-2 text-sm text-fg-muted">
-              Próxima liberação: <span className="text-fg">{formatNumber(sub.next_grant.credits)} créditos</span> em {formatDate(sub.next_grant.at)}
+              Próxima liberação: <span className="text-fg">{formatCredits(sub.next_grant.credits)}</span> em {formatDate(sub.next_grant.at)}
             </p>
           )}
           {sub.pending_plan && (
@@ -74,7 +74,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
               Troca para o plano {sub.pending_plan.name} agendada para a próxima cobrança
               {sub.pending_plan.effective_at ? ` (${formatDate(sub.pending_plan.effective_at)})` : ""}
               {sub.pending_plan.price_label ? `: ${sub.pending_plan.price_label}` : ""}
-              {sub.pending_plan.monthly_credits ? ` · ${formatNumber(sub.pending_plan.monthly_credits)} créditos/mês` : ""}.
+              {sub.pending_plan.monthly_credits ? ` · ${formatCredits(sub.pending_plan.monthly_credits)}/mês` : ""}.
               Até lá, seu plano atual continua valendo.
             </p>
           )}
@@ -151,7 +151,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
                 )}
                 {plans.data.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} · {formatNumber(p.monthly_credits)} créditos/mês
+                    {p.name} · {formatCredits(p.monthly_credits)}/mês
                   </option>
                 ))}
               </NativeSelect>
@@ -237,7 +237,7 @@ function PlansGrid() {
               Equivale a {p.annual_monthly_equivalent_label}/mês · economia de {formatBRL(p.annual_savings_cents ?? 0)}
             </p>
           )}
-          <p className="mt-1 text-sm text-brand-light">{formatNumber(p.monthly_credits)} créditos todo mês</p>
+          <p className="mt-1 text-sm text-brand-light">{formatCredits(p.monthly_credits)} todo mês</p>
           <ul className="mt-4 flex-1 space-y-2 text-sm text-fg-muted">
             {p.features.map((f) => (
               <li key={f} className="flex gap-2">
