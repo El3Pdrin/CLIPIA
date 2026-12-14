@@ -21,7 +21,8 @@ CATEGORIES = {
                  "kinds": ("job_succeeded", "job_failed", "post_published", "youtube_channel", "youtube_batch", "youtube_publication")},
     "billing": {"label": "Créditos e pagamentos", "description": "Pagamentos, assinatura, ajustes e reembolsos", "locked": True,
                 "kinds": ("payment_approved", "payment_rejected", "payment_refunded", "credits_adjusted", "refund",
-                          "subscription_activated", "subscription_canceled", "subscription_past_due", "credits_low")},
+                          "subscription_activated", "subscription_canceled", "subscription_past_due", "credits_low",
+                          "subscription_upgraded", "subscription_upgrade_failed")},
     "admin": {"label": "Avisos da CLIPIA", "description": "Comunicados administrativos e decisões de moderação", "locked": True,
               "kinds": ("admin_notice", "moderation")},
 }

@@ -4,26 +4,32 @@
 - Cada cobrança aprovada vira um Payment (idempotency_key subcharge:{id}).
 - Créditos de assinatura ACUMULAM enquanto a assinatura estiver ativa (lotes de origem "subscription").
 - Plano anual: pagamento antecipado; os créditos são liberados mês a mês (ciclo de 30/31 dias a partir da aprovação).
-- Troca de plano (upgrade/downgrade): vale a partir da próxima cobrança, sem cobrança proporcional nem dupla.
+- Upgrade (plano mais caro): aplicado na hora, mas SOMENTE após o pagamento confirmado da diferença proporcional
+  (cobrança avulsa no provedor). Downgrade: agendado para a próxima cobrança (pela data de vencimento), sem cobrança.
 - Cancelar interrompe as próximas cobranças; o plano segue ativo até o fim do período já pago.
   Depois do fim, os créditos de assinatura seguem a política SUBSCRIPTION_CREDITS_EXPIRE_DAYS_AFTER_END
   (0 = continuam válidos).
 """
+import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import Conflict, NotFound, UserInputError
-from app.models import Payment, Subscription, User, utcnow
+from app.models import Payment, Subscription, SubscriptionChange, User, utcnow
 from app.providers import registry
 from app.services import credits, payments, pricing
+from app.services.audit import audit
 from app.services.notifications import notify
 from app.services.payments import add_months
 
+log = logging.getLogger("subscriptions")
+UPGRADE_PROVIDERS = ("asaas", "mock")
+DUE_TOLERANCE = timedelta(days=5)  # cobrança com vencimento a partir de (fim do período - 5 dias) é a do próximo ciclo
 SUB_STATUS = {"authorized": "active", "pending": "pending", "paused": "past_due", "cancelled": "canceled"}
 CYCLES = ("monthly", "annual")
 
@@ -146,12 +152,16 @@ def change_plan(db: Session, user: User, plan_id: str) -> Subscription:
     keep = target["id"] == sub.plan_id
     if keep and not sub.pending_plan_id:
         raise Conflict("Este já é o seu plano atual")
+    if not keep and sub.provider in UPGRADE_PROVIDERS and pricing.plan_charge(target, sub.billing_cycle) > sub.amount_cents:
+        raise Conflict("Este plano é um upgrade: ele vale assim que o pagamento da diferença proporcional for confirmado.",
+                       code="upgrade_required")
     amount = sub.amount_cents if keep else pricing.plan_charge(target, sub.billing_cycle)
     if sub.provider_subscription_id:
         registry.get_payment().update_subscription_amount(
             sub.provider_subscription_id, amount, f"Plano {target['name']} ({target['monthly_credits']} créditos/mês)")
     old = sub.pending_plan_id
     sub.pending_plan_id = None if keep else target["id"]
+    sub.pending_plan_effective_at = None if keep else _aware(sub.current_period_end)
     _event(sub, "plan_change_canceled" if keep else "plan_change_scheduled", plan=target["id"], previous=old)
     if not keep:
         end = _aware(sub.current_period_end)
@@ -179,7 +189,7 @@ def _mark_canceled(db: Session, sub: Subscription, source: str) -> None:
     if sub.status == "canceled" or sub.cancel_at_period_end:
         return
     sub.canceled_at = utcnow()
-    sub.pending_plan_id = None
+    sub.pending_plan_id = sub.pending_plan_effective_at = None
     end = _aware(sub.current_period_end)
     policy = after_end_policy_text()
     if sub.status in ("active", "past_due") and end and end > utcnow():
@@ -226,19 +236,34 @@ def apply_provider_subscription(db: Session, info: dict, source: str) -> Subscri
     return sub
 
 
-def _apply_pending_plan(sub: Subscription, amount) -> None:
-    """Troca agendada: passa a valer quando chega a cobrança com o valor do novo plano."""
-    if not sub.pending_plan_id or amount is None:
+def _parse_date(v) -> date | None:
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _apply_pending_plan(sub: Subscription, amount, due: date | None = None) -> None:
+    """Troca agendada (downgrade): vale na primeira cobrança do próximo ciclo, identificada pela data de vencimento.
+    Sem vencimento conhecido (agendamentos antigos/mocks): pelo valor do novo plano."""
+    if not sub.pending_plan_id:
         return
     try:
         target = pricing.get_plan(sub.pending_plan_id, include_inactive=True)
         new_amount = pricing.plan_charge(target, sub.billing_cycle)
     except pricing.PricingError:
         return
-    if round(float(amount) * 100) == new_amount:
+    eff = _aware(sub.pending_plan_effective_at)
+    if eff and due:
+        ok = due >= (eff - DUE_TOLERANCE).date()
+    else:
+        ok = amount is not None and round(float(amount) * 100) == new_amount
+    if ok:
         _event(sub, "plan_changed", previous=sub.plan_id, plan=target["id"])
-        sub.plan_id, sub.monthly_credits, sub.amount_cents, sub.pending_plan_id = \
-            target["id"], target["monthly_credits"], new_amount, None
+        sub.plan_id, sub.monthly_credits, sub.amount_cents, sub.pending_plan_id, sub.pending_plan_effective_at = \
+            target["id"], target["monthly_credits"], new_amount, None, None
 
 
 def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
@@ -248,14 +273,15 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
     if not sub:
         return None
     key = f"subcharge:{info['id']}"[:100]
+    due = _parse_date(info.get("due_date"))
     p = db.scalar(select(Payment).where(Payment.user_id == sub.user_id, Payment.idempotency_key == key).with_for_update())
     if not p:
-        _apply_pending_plan(sub, info.get("transaction_amount"))
+        _apply_pending_plan(sub, info.get("transaction_amount"), due)
         annual = sub.billing_cycle == "annual"
         p = Payment(user_id=sub.user_id, provider=sub.provider, provider_payment_id=str(info["id"])[:64], method="subscription",
                     package_id=sub.plan_id, credits=sub.monthly_credits * (12 if annual else 1), amount_cents=sub.amount_cents,
                     status="pending", idempotency_key=key, is_test=sub.is_test, events=[], subscription_id=sub.id,
-                    billing_cycle=sub.billing_cycle)
+                    billing_cycle=sub.billing_cycle, due_date=due)
         try:
             with db.begin_nested():
                 db.add(p)
@@ -265,8 +291,13 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
     done = payments.apply_status(db, p, info.get("status") or "pending", info.get("transaction_amount"),
                                  info.get("provider_status"), source)
     if done == "approved":
-        base = max(_aware(sub.current_period_end) or utcnow(), utcnow())
-        sub.current_period_end = add_months(base, 12 if p.billing_cycle == "annual" else 1)
+        months = 12 if p.billing_cycle == "annual" else 1
+        current_end = _aware(sub.current_period_end)
+        if p.due_date:  # ancorado no vencimento: pagar com atraso não empurra o ciclo
+            new_end = add_months(datetime.combine(p.due_date, time.min, tzinfo=UTC), months)
+            sub.current_period_end = max(current_end, new_end) if current_end else new_end
+        else:
+            sub.current_period_end = add_months(max(current_end or utcnow(), utcnow()), months)
         sub.started_at = sub.started_at or utcnow()
         if sub.status in ("pending", "past_due"):
             sub.status = "active"
@@ -290,6 +321,13 @@ def grant_due(db: Session, user_id=None) -> int:
     n = 0
     for p in db.scalars(q).all():
         n += payments.grant_subscription_cycles(db, p)
+    cq = select(SubscriptionChange).where(SubscriptionChange.status == "applied", SubscriptionChange.monthly_credit_diff > 0,
+                                          SubscriptionChange.billing_cycle == "annual",
+                                          SubscriptionChange.created_at >= utcnow() - timedelta(days=400))
+    if user_id is not None:
+        cq = cq.where(SubscriptionChange.user_id == user_id)
+    for ch in db.scalars(cq).all():
+        n += grant_upgrade_cycles(db, ch)
     return n
 
 
@@ -362,8 +400,9 @@ def serialize(sub: Subscription | None, db: Session | None = None) -> dict | Non
     next_amount = sub.amount_cents
     if sub.pending_plan_id:
         # Troca agendada: vale a partir da próxima cobrança (fim do período atual); nada muda antes disso.
+        eff = _aware(sub.pending_plan_effective_at) or end
         pending = {"id": sub.pending_plan_id, "name": pricing.plan_name(sub.pending_plan_id),
-                   "effective_at": end.isoformat() if end else None}
+                   "effective_at": eff.isoformat() if eff else None}
         try:
             target = pricing.get_plan(sub.pending_plan_id, include_inactive=True)
             next_amount = pricing.plan_charge(target, sub.billing_cycle)
@@ -382,4 +421,298 @@ def serialize(sub: Subscription | None, db: Session | None = None) -> dict | Non
             "canceled_at": _aware(sub.canceled_at).isoformat() if sub.canceled_at else None,
             "started_at": _aware(sub.started_at).isoformat() if sub.started_at else None, "is_test": sub.is_test,
             "pending_plan": pending, "next_charge": next_charge, "next_grant": next_grant(db, sub) if db is not None else None,
+            "pending_upgrade": _pending_upgrade(db, sub) if db is not None else None,
             "after_end_policy": after_end_policy_text()}
+
+
+
+# ---------- Upgrade com cobrança proporcional ----------
+def _guard_upgrade(sub: Subscription | None) -> Subscription:
+    if not sub or sub.status not in ("active", "past_due") or not sub.current_period_end:
+        raise NotFound("Nenhuma assinatura ativa")
+    if sub.cancel_at_period_end:
+        raise Conflict("Sua assinatura está cancelada e termina no fim do período. Assine novamente depois.")
+    if utcnow() > _aware(sub.current_period_end):
+        raise Conflict("Regularize o pagamento da assinatura antes de fazer upgrade.", code="payment_overdue")
+    if sub.provider not in UPGRADE_PROVIDERS:
+        raise Conflict("Upgrade imediato indisponível para este meio de pagamento. Use a troca de plano.")
+    return sub
+
+
+def _annual_payment(db: Session, sub: Subscription) -> Payment | None:
+    return db.scalar(select(Payment).where(Payment.subscription_id == sub.id, Payment.method == "subscription",
+                                           Payment.billing_cycle == "annual", Payment.status == "approved")
+                     .order_by(Payment.approved_at.desc()))
+
+
+def upgrade_terms(db: Session, sub: Subscription, target: dict) -> dict:
+    """Diferença proporcional (centavos) e créditos do upgrade. O período já pago não é alterado."""
+    if target["id"] == sub.plan_id:
+        raise Conflict("Este já é o seu plano atual")
+    annual = sub.billing_cycle == "annual"
+    new_amount = pricing.plan_charge(target, sub.billing_cycle)
+    if new_amount <= sub.amount_cents:
+        raise Conflict("Este plano não é um upgrade. Use a troca de plano: ela vale na próxima cobrança.", code="not_upgrade")
+    end, now = _aware(sub.current_period_end), utcnow()
+    start = add_months(end, -12 if annual else -1)
+    total = max(1, (end - start).days)
+    left = (end - now).days
+    if left < 1:
+        raise Conflict("Sua assinatura renova em menos de 1 dia. Faça o upgrade depois da renovação.", code="renewal_too_close")
+    diff = round((new_amount - sub.amount_cents) * left / total)
+    amount = max(diff, pricing.value("UPGRADE_MIN_CHARGE_CENTS"))
+    mdiff = max(0, int(target["monthly_credits"]) - sub.monthly_credits)
+    schedule: list[str] = []
+    credits_now = mdiff * left // total
+    if annual:
+        ap = _annual_payment(db, sub)
+        if ap and ap.approved_at:  # liberações mensais do anual: mês corrente proporcional + diferença nas próximas
+            rel = [add_months(_aware(ap.approved_at), k) for k in range(13)]
+            cur = max((r for r in rel if r <= now), default=rel[0])
+            nxt = min((r for r in rel if r > now), default=end)
+            credits_now = mdiff * max(0, (nxt - now).days) // max(1, (nxt - cur).days)
+            schedule = [r.isoformat() for r in rel[1:12] if now < r < end]
+        else:
+            credits_now = mdiff * min(left, 30) // 30
+    return {"plan_id": target["id"], "plan_name": target["name"], "billing_cycle": sub.billing_cycle,
+            "amount_cents": amount, "price_label": pricing.brl(amount), "prorated_cents": diff,
+            "minimum_applied": amount > diff, "days_left": left, "days_total": total,
+            "credits_now": credits_now, "monthly_credit_diff": mdiff, "schedule": schedule,
+            "next_amount_cents": new_amount, "next_price_label": pricing.brl(new_amount),
+            "to_monthly_credits": int(target["monthly_credits"]), "period_end": end.isoformat()}
+
+
+def upgrade_quote(db: Session, user: User, plan_id: str) -> dict:
+    sub = _guard_upgrade(current(db, user))
+    return upgrade_terms(db, sub, pricing.get_plan(plan_id))
+
+
+def _pending_change(db: Session, sub: Subscription) -> SubscriptionChange | None:
+    return db.scalar(select(SubscriptionChange).where(SubscriptionChange.subscription_id == sub.id,
+                                                      SubscriptionChange.status == "pending")
+                     .order_by(SubscriptionChange.created_at.desc()))
+
+
+def _pending_upgrade(db: Session, sub: Subscription) -> dict | None:
+    ch = _pending_change(db, sub)
+    p = db.get(Payment, ch.payment_id) if ch else None
+    if not ch or not p or p.status != "pending":
+        return None
+    return {"plan_id": ch.to_plan_id, "plan_name": pricing.plan_name(ch.to_plan_id), "amount_cents": ch.amount_cents,
+            "price_label": pricing.brl(ch.amount_cents), "payment_id": str(p.id), "checkout_url": p.checkout_url,
+            "pix_qr_code": p.pix_qr_code, "pix_qr_code_base64": p.pix_qr_code_base64, "bank_slip_url": p.bank_slip_url,
+            "credits_now": ch.credits_now}
+
+
+def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cpf_cnpj: str | None = None) -> tuple:
+    """Cria a cobrança avulsa da diferença. Nada muda na assinatura até o pagamento ser confirmado pelo provedor."""
+    target = pricing.get_plan(plan_id)
+    provider = registry.get_payment()
+    payments.ensure_live(provider)
+    if method == "boleto" and provider.name != "asaas":
+        raise UserInputError("Boleto indisponível neste meio de pagamento")
+    sub = db.scalar(select(Subscription).where(Subscription.user_id == user.id).with_for_update())
+    _expire(sub, db)
+    _guard_upgrade(sub)
+    if sub.provider != provider.name:
+        raise Conflict("Upgrade indisponível: a assinatura foi feita em outro meio de pagamento.")
+    pending = _pending_change(db, sub)
+    if pending:
+        pp = db.get(Payment, pending.payment_id)
+        if pp and pp.status == "pending":
+            if payments.provider_call_in_progress(pp.events):
+                raise Conflict("Sua cobrança está sendo criada. Aguarde alguns segundos e tente novamente.")
+            if pending.to_plan_id == target["id"] and (pp.checkout_url or pp.pix_qr_code or provider.is_mock):
+                return pending, pp  # idempotente: mesmo upgrade, mesma cobrança
+            raise Conflict("Já existe um upgrade aguardando pagamento. Conclua o pagamento ou aguarde o vencimento.",
+                           code="upgrade_pending")
+        pending.status = "canceled"
+    t = upgrade_terms(db, sub, target)
+    n = db.scalar(select(func.count()).select_from(SubscriptionChange).where(SubscriptionChange.subscription_id == sub.id)) or 0
+    customer_id = payments.ensure_customer(db, user, provider, cpf_cnpj)
+    p = Payment(user_id=user.id, provider=provider.name, method="upgrade", package_id=target["id"], credits=t["credits_now"],
+                amount_cents=t["amount_cents"], status="pending", idempotency_key=f"upgrade:{sub.id}:{n}"[:100],
+                is_test=payments.is_test_mode(provider), events=[], subscription_id=sub.id, billing_cycle=sub.billing_cycle)
+    db.add(p)
+    try:
+        db.flush()
+        ch = SubscriptionChange(subscription_id=sub.id, user_id=user.id, kind="upgrade", from_plan_id=sub.plan_id,
+                                to_plan_id=target["id"], billing_cycle=sub.billing_cycle, from_amount_cents=sub.amount_cents,
+                                from_monthly_credits=sub.monthly_credits, to_amount_cents=t["next_amount_cents"],
+                                to_monthly_credits=t["to_monthly_credits"], amount_cents=t["amount_cents"],
+                                credits_now=t["credits_now"], monthly_credit_diff=t["monthly_credit_diff"],
+                                schedule=t["schedule"], period_end=_aware(sub.current_period_end), payment_id=p.id,
+                                status="pending", events=[])
+        db.add(ch)
+        payments._event(p, "creating", provider=provider.name)
+        db.commit()  # registro local ANTES da cobrança: o webhook sempre encontra o pagamento (externalReference)
+    except IntegrityError:
+        db.rollback()
+        raise Conflict("Upgrade em criação. Tente novamente.") from None
+    extra = {"customer_id": customer_id, "method": method} if provider.needs_customer else {}
+    item = {"name": f"Upgrade para o plano {target['name']}", "credits": t["credits_now"]}
+    try:
+        data = provider.create_checkout(payment=p, package=item, payer_email=user.email, **extra)
+    except Exception:
+        db.rollback()
+        p.status, ch.status = "rejected", "canceled"
+        payments._event(p, "create_failed", provider=provider.name)
+        db.commit()
+        raise
+    for k in ("checkout_url", "pix_qr_code", "pix_qr_code_base64", "bank_slip_url", "provider_status"):
+        setattr(p, k, data.get(k))
+    p.provider_payment_id = data.get("provider_payment_id")
+    payments._event(p, "created", provider=provider.name)
+    _event(sub, "upgrade_requested", plan=target["id"], payment_id=str(p.id), amount_cents=t["amount_cents"])
+    db.commit()
+    return ch, p
+
+
+def _sync_change(db: Session, ch: SubscriptionChange, sub: Subscription) -> None:
+    """Valor das próximas cobranças no provedor. Falha não desfaz o upgrade pago: fica pendente para nova tentativa."""
+    amount = ch.to_amount_cents if ch.status == "applied" else ch.from_amount_cents
+    plan_id = ch.to_plan_id if ch.status == "applied" else ch.from_plan_id
+    if not sub.provider_subscription_id:
+        ch.provider_synced = True
+        return
+    try:
+        registry.get_payment().update_subscription_amount(
+            sub.provider_subscription_id, amount, f"Plano {pricing.plan_name(plan_id)} ({sub.monthly_credits} créditos/mês)")
+        ch.provider_synced = True
+        ch.events = [*(ch.events or []), {"ts": utcnow().isoformat(), "kind": "provider_synced", "amount_cents": amount}]
+    except Exception as e:  # noqa: BLE001 - nova tentativa em sync_pending_changes
+        ch.provider_synced = False
+        ch.events = [*(ch.events or []), {"ts": utcnow().isoformat(), "kind": "provider_sync_failed"}][-50:]
+        log.error("Upgrade %s: falha ao atualizar o valor da assinatura no provedor (%s)", ch.id, type(e).__name__)
+
+
+def grant_upgrade_cycles(db: Session, ch: SubscriptionChange) -> int:
+    """Plano anual: diferença de créditos mensais nas liberações futuras já vencidas (uma única vez cada)."""
+    if ch.status != "applied" or ch.monthly_credit_diff <= 0:
+        return 0
+    from app.models import CreditTransaction
+
+    now, total = utcnow(), 0
+    p = db.get(Payment, ch.payment_id)
+    for i, iso in enumerate(ch.schedule or [], start=1):
+        if _aware(datetime.fromisoformat(iso)) > now:
+            break
+        key = f"upgrade:{ch.id}:cycle:{i}"
+        if db.scalar(select(CreditTransaction.id).where(CreditTransaction.idempotency_key == key)):
+            continue
+        credits.add_credits(db, user_id=ch.user_id, amount=ch.monthly_credit_diff, key=key, type_="subscription",
+                            source="subscription", description=f"Upgrade {pricing.plan_name(ch.to_plan_id)}: "
+                            f"{ch.monthly_credit_diff} créditos do mês", subscription_id=ch.subscription_id, cycle_key=key,
+                            payment_id=ch.payment_id, is_test=bool(p and p.is_test))
+        total += ch.monthly_credit_diff
+    return total
+
+
+def _apply_upgrade(db: Session, ch: SubscriptionChange, p: Payment) -> bool:
+    sub = db.scalar(select(Subscription).where(Subscription.id == ch.subscription_id).with_for_update())
+    end, now = _aware(sub.current_period_end), utcnow()
+    ok = (ch.status == "pending" and sub.status in ("active", "past_due") and not sub.cancel_at_period_end
+          and sub.plan_id == ch.from_plan_id and sub.billing_cycle == ch.billing_cycle and end is not None
+          and abs((end - _aware(ch.period_end)).total_seconds()) < 120 and now < end)
+    if not ok:  # assinatura mudou (cancelada, renovada, outro plano): não aplica; valor deve ser devolvido
+        ch.status = "stale"
+        ch.events = [*(ch.events or []), {"ts": now.isoformat(), "kind": "stale", "sub_status": sub.status}]
+        audit(db, actor_id=None, action="subscription.upgrade_stale", target_type="payment", target_id=p.id,
+              data={"change_id": str(ch.id), "amount_cents": ch.amount_cents, "action": "estornar o valor ao cliente"})
+        notify(db, sub.user_id, "subscription_upgrade_failed", "Upgrade não aplicado",
+               "Sua assinatura mudou antes da confirmação do pagamento, por isso o upgrade não foi aplicado. "
+               "O valor pago será devolvido.", "/app/creditos", dedupe_key=f"upgrade_stale:{ch.id}")
+        return False
+    sub.plan_id, sub.monthly_credits, sub.amount_cents = ch.to_plan_id, ch.to_monthly_credits, ch.to_amount_cents
+    sub.pending_plan_id = sub.pending_plan_effective_at = None
+    ch.status, ch.applied_at = "applied", now
+    if ch.credits_now > 0:
+        credits.add_credits(db, user_id=sub.user_id, amount=ch.credits_now, key=f"payment:{p.id}:credit", type_="subscription",
+                            source="subscription", description=f"Upgrade {pricing.plan_name(ch.to_plan_id)}: "
+                            f"{ch.credits_now} créditos proporcionais", subscription_id=sub.id,
+                            cycle_key=f"upgrade:{ch.id}:0", payment_id=p.id, is_test=p.is_test)
+    grant_upgrade_cycles(db, ch)
+    _event(sub, "upgraded", previous=ch.from_plan_id, plan=ch.to_plan_id, payment_id=str(p.id))
+    _sync_change(db, ch, sub)
+    notify(db, sub.user_id, "subscription_upgraded", "Upgrade confirmado",
+           f"Plano {pricing.plan_name(ch.to_plan_id)} ativo agora." + (f" {ch.credits_now} créditos somados ao saldo."
+                                                                       if ch.credits_now else ""),
+           "/app/creditos", dedupe_key=f"subscription_upgraded:{ch.id}")
+    return True
+
+
+def _revert_upgrade(db: Session, ch: SubscriptionChange) -> None:
+    sub = db.scalar(select(Subscription).where(Subscription.id == ch.subscription_id).with_for_update())
+    ch.status = "reverted"
+    if sub.plan_id == ch.to_plan_id:
+        sub.plan_id, sub.monthly_credits, sub.amount_cents = ch.from_plan_id, ch.from_monthly_credits, ch.from_amount_cents
+        _event(sub, "upgrade_reverted", plan=ch.from_plan_id)
+        _sync_change(db, ch, sub)
+    else:
+        ch.provider_synced = True
+
+
+def apply_upgrade_status(db: Session, p: Payment, new: str) -> str | None:
+    """Transições do pagamento do upgrade (chamado por payments.apply_status). Não faz commit."""
+    from app.services.payments import reverse_granted_credits
+
+    ch = db.scalar(select(SubscriptionChange).where(SubscriptionChange.payment_id == p.id).with_for_update())
+    if new == "approved" and p.status in ("pending", "rejected"):
+        p.status, p.approved_at = "approved", utcnow()
+        if ch:
+            _apply_upgrade(db, ch, p)
+        return "approved"
+    if new == "rejected" and p.status == "pending":
+        p.status = "rejected"
+        if ch and ch.status == "pending":
+            ch.status = "canceled"
+        notify(db, p.user_id, "payment_rejected", "Pagamento do upgrade não concluído",
+               "Seu plano continua o mesmo. Você pode tentar o upgrade novamente.", "/app/creditos",
+               dedupe_key=f"payment_rejected:{p.id}")
+        return "rejected"
+    if new == "refunded" and p.status == "approved":
+        p.status = "refunded"
+        if ch and ch.status == "applied":
+            _revert_upgrade(db, ch)
+        reverse_granted_credits(db, p)
+        notify(db, p.user_id, "payment_refunded", "Pagamento do upgrade estornado",
+               "O plano anterior foi restabelecido e os créditos do upgrade foram removidos.", "/app/creditos",
+               dedupe_key=f"payment_refunded:{p.id}")
+        return "refunded"
+    return None
+
+
+def sync_pending_changes(db: Session) -> int:
+    """Nova tentativa de atualizar o valor das próximas cobranças no provedor após falha. Não faz commit."""
+    n = 0
+    for ch in db.scalars(select(SubscriptionChange).where(SubscriptionChange.provider_synced.is_(False),
+                                                          SubscriptionChange.status.in_(("applied", "reverted"))).limit(100)):
+        sub = db.get(Subscription, ch.subscription_id)
+        if sub:
+            _sync_change(db, ch, sub)
+            n += ch.provider_synced
+    return n
+
+
+def notify_overdue(db: Session) -> int:
+    """Avisos de vencimento: no atraso, a 1 dia do bloqueio e no bloqueio (uma vez por período). Não faz commit."""
+    now, n = utcnow(), 0
+    grace = timedelta(days=pricing.value("SUBSCRIPTION_GRACE_DAYS"))
+    q = select(Subscription).where(Subscription.status.in_(("active", "past_due")), Subscription.cancel_at_period_end.is_(False),
+                                   Subscription.current_period_end.is_not(None), Subscription.current_period_end < now)
+    for sub in db.scalars(q):
+        end = _aware(sub.current_period_end)
+        tag = end.date().isoformat()
+        if now > end + grace:
+            kind, title, body = "blocked", "Novas gerações bloqueadas", \
+                "O pagamento da assinatura segue pendente. Seus projetos continuam disponíveis; regularize para voltar a gerar."
+        elif now > end + grace - timedelta(days=1):
+            kind, title, body = "last_day", "Último dia de tolerância", \
+                "Regularize o pagamento da assinatura para não bloquear novas gerações."
+        else:
+            kind, title, body = "overdue", "Pagamento da assinatura pendente", \
+                f"Seu acesso segue normal por até {grace.days} dias após o vencimento."
+        notify(db, sub.user_id, "subscription_past_due", title, body, "/app/creditos",
+               dedupe_key=f"subscription_overdue:{sub.id}:{tag}:{kind}")
+        n += 1
+    return n

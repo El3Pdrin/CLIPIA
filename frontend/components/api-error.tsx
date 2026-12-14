@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, Clock, Plug, Wallet } from "lucide-react";
+import { AlertTriangle, Clock, Crown, Plug, Wallet } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatCredits } from "@/lib/format";
@@ -20,12 +20,21 @@ export function errorMessage(error: unknown): string {
   return "Ocorreu um erro inesperado.";
 }
 
+/** Código de erro do backend (ex.: plan_required, payment_overdue). */
+export function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const c = (error.body as { code?: unknown } | null)?.code;
+  return typeof c === "string" ? c : undefined;
+}
+
 export function ErrorAlert({ error, className }: { error: unknown; className?: string }) {
   if (!error) return null;
   const status = error instanceof ApiError ? error.status : undefined;
-  const Icon = status === 402 ? Wallet : status === 503 ? Plug : status === 429 ? Clock : AlertTriangle;
+  const code = errorCode(error);
+  const plan = code === "plan_required" || code === "payment_overdue";
+  const Icon = plan ? Crown : status === 402 ? Wallet : status === 503 ? Plug : status === 429 ? Clock : AlertTriangle;
   const tone =
-    status === 402 || status === 503 || status === 429
+    plan || status === 402 || status === 503 || status === 429
       ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
       : "border-red-500/30 bg-red-500/10 text-red-200";
   return (
@@ -36,6 +45,11 @@ export function ErrorAlert({ error, className }: { error: unknown; className?: s
         {status === 402 && (
           <Link href="/app/creditos" className="mt-1 inline-block font-medium text-brand-light underline underline-offset-4">
             Comprar créditos
+          </Link>
+        )}
+        {plan && (
+          <Link href="/app/creditos" className="mt-1 inline-block font-medium text-brand-light underline underline-offset-4">
+            {code === "payment_overdue" ? "Regularizar pagamento" : "Ver planos e fazer upgrade"}
           </Link>
         )}
       </div>

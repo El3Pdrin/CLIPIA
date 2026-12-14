@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { BillingToggle } from "@/components/pricing/billing-toggle";
 import { useFreePlan, usePackages, usePlans, usePricing } from "@/hooks/use-credits";
-import { FALLBACK_PACKAGES } from "@/lib/constants";
+import { FALLBACK_PACKAGES, TOOL_LABELS, TOOL_ORDER } from "@/lib/constants";
 import { REFUND_POLICY } from "@/lib/faq";
 import { formatBRL, formatCredits, formatNumber } from "@/lib/format";
 import type { BillingCycle, FreePlan, Plan } from "@/lib/types";
@@ -165,6 +165,13 @@ function ComparisonTable({ cycle }: { cycle: BillingCycle }) {
     },
     { label: "Créditos acumulam", free: "—", get: () => "Sim, enquanto ativo" },
     { label: "Pacotes adicionais", free: "—", get: () => "Disponíveis" },
+    // Ferramentas liberadas por plano (definidas no backend; planos antigos incluem todas).
+    ...TOOL_ORDER.map((t) => ({
+      label: TOOL_LABELS[t],
+      free: free.data?.tools?.includes(t) ? "Incluído" : "—",
+      // AI Video Factory ainda não existe: nunca anunciar como disponível.
+      get: (p: Plan) => (p.legacy || p.tools?.includes(t) ? (t === "factory" ? "Em breve" : "Incluído") : "—"),
+    })),
   ];
   return (
     <div className="overflow-x-auto rounded-3xl border border-[#25113D] bg-[#0D0912]">

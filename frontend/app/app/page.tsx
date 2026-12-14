@@ -13,6 +13,7 @@ import { useMe } from "@/hooks/use-auth";
 import { useWallet } from "@/hooks/use-credits";
 import { WelcomeBonusBanner } from "@/components/auth/verify-email";
 import { CreditAlertBanner } from "@/components/credits/credit-usage";
+import { AccessBanner } from "@/components/credits/subscription-panel";
 import { useMyStats, useProjects } from "@/hooks/use-projects";
 import { useNotifications } from "@/hooks/use-misc";
 import { useIdeas } from "@/hooks/use-youtube";
@@ -80,6 +81,7 @@ export default function DashboardPage() {
 
       <WelcomeBonusBanner credits={me.data?.welcome_pending} email={me.data?.email} />
       <CreditAlertBanner usage={wallet.data?.usage} />
+      <AccessBanner />
 
       <section className="animate-fade-up relative overflow-hidden rounded-3xl border border-brand/25 bg-gradient-to-br from-brand/30 via-card to-card p-6 sm:p-10"
         style={{ "--i": 1 } as React.CSSProperties}>

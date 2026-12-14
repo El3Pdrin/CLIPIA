@@ -1,7 +1,7 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { AdminJob, AdminProvider, AdminUser, AdminUserDetail, Audit, Page, Payment } from "@/lib/types";
+import type { AdminJob, AdminProvider, AdminUser, AdminUserDetail, Audit, Page, Payment, ToolKey } from "@/lib/types";
 
 type Dict = Record<string, unknown>;
 
@@ -185,6 +185,9 @@ export interface PlanCfg {
   recommended?: boolean;
   features: string[];
   pending?: string[];
+  /** Ferramentas liberadas; legacy = plano antigo com acesso total. */
+  tools?: ToolKey[];
+  legacy?: boolean;
 }
 /** Custo real (centavos) de um provedor/modelo. Somente admin; nunca exposto a usuários. */
 export interface ModelCost {

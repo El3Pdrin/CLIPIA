@@ -207,6 +207,10 @@ def apply_status(db: Session, p: Payment, new: str, amount, provider_status, sou
               data={"expected_cents": p.amount_cents, "got": amount})
         return None
     _event(p, "status", status=provider_status, source=source)
+    if p.method == "upgrade":
+        from app.services import subscriptions
+
+        return subscriptions.apply_upgrade_status(db, p, new)
     sub = p.method == "subscription"
     what = f"assinatura {p.package_id}" if sub else f"pacote {p.package_id}"
     if new == "approved" and p.status in ("pending", "rejected"):
@@ -232,21 +236,25 @@ def apply_status(db: Session, p: Payment, new: str, amount, provider_status, sou
         return "rejected"
     if new == "refunded" and p.status == "approved":
         p.status = "refunded"
-        # Remove somente o que este pagamento de fato concedeu (plano anual: ciclos já liberados).
-        granted = int(db.scalar(select(func.coalesce(func.sum(CreditTransaction.amount), 0)).where(
-            CreditTransaction.payment_id == p.id, CreditTransaction.amount > 0,
-            CreditTransaction.type.in_(("purchase", "subscription")))) or 0)
-        tx = credits.debit_credits(db, user_id=p.user_id, amount=granted, key=f"payment:{p.id}:chargeback", type_="chargeback",
-                                   description=f"Estorno do pagamento {p.id}", allow_partial=True, prefer_payment_id=p.id,
-                                   payment_id=p.id, is_test=p.is_test) if granted else None
-        debited = -tx.amount if tx else 0
-        if debited < granted:
-            _event(p, "chargeback_shortfall", missing=granted - debited)
-            audit(db, actor_id=None, action="payment.chargeback_shortfall", target_type="payment", target_id=p.id,
-                  data={"missing_credits": granted - debited})
+        reverse_granted_credits(db, p)
         notify(db, p.user_id, "payment_refunded", "Pagamento estornado", "Os créditos correspondentes foram removidos.", "/app/creditos", dedupe_key=f"payment_refunded:{p.id}")
         return "refunded"
     return None
+
+
+def reverse_granted_credits(db: Session, p: Payment) -> None:
+    """Remove somente o que este pagamento de fato concedeu (plano anual/upgrade: ciclos já liberados)."""
+    granted = int(db.scalar(select(func.coalesce(func.sum(CreditTransaction.amount), 0)).where(
+        CreditTransaction.payment_id == p.id, CreditTransaction.amount > 0,
+        CreditTransaction.type.in_(("purchase", "subscription")))) or 0)
+    tx = credits.debit_credits(db, user_id=p.user_id, amount=granted, key=f"payment:{p.id}:chargeback", type_="chargeback",
+                               description=f"Estorno do pagamento {p.id}", allow_partial=True, prefer_payment_id=p.id,
+                               payment_id=p.id, is_test=p.is_test) if granted else None
+    debited = -tx.amount if tx else 0
+    if debited < granted:
+        _event(p, "chargeback_shortfall", missing=granted - debited)
+        audit(db, actor_id=None, action="payment.chargeback_shortfall", target_type="payment", target_id=p.id,
+              data={"missing_credits": granted - debited})
 
 
 def refresh_from_provider(db: Session, p: Payment, source: str = "poll") -> Payment:
@@ -354,7 +362,8 @@ def handle_asaas_webhook(db: Session, headers: dict, body: dict) -> str:
         if kind == "payment":
             if info.get("subscription_id"):
                 charge = {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
-                          "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"]}
+                          "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
+                          "due_date": info.get("due_date")}
                 result = "processed" if subscriptions.apply_charge(db, charge, "webhook") else "unknown_subscription"
             else:
                 result = "processed" if apply_provider_payment(db, info, "webhook") else "unknown_payment"

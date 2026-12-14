@@ -62,6 +62,9 @@ def create_job(db: Session, *, user: User, project: VideoProject | None, type_: 
     existing = db.scalar(select(GenerationJob).where(GenerationJob.user_id == user.id, GenerationJob.idempotency_key == key))
     if existing:
         return existing, False
+    from app.services import entitlements
+
+    entitlements.check_job(db, user, type_)  # permissão do plano e tolerância de pagamento (backend é a autoridade)
     job = GenerationJob(
         user_id=user.id, project_id=project.id if project else None, type=type_, cost_credits=cost,
         idempotency_key=key, params=params, is_mock=is_mock, logs=[],

@@ -42,3 +42,15 @@ def idempotency_key(idempotency_key: str | None = Header(default=None, alias="Id
     if idempotency_key is not None and not (1 <= len(idempotency_key) <= 100):
         raise HTTPException(400, "Idempotency-Key inválida")
     return idempotency_key or str(uuid.uuid4())
+
+
+def require_tool(tool: str):
+    """Dependência: exige a ferramenta no plano (e pagamento em dia). Somente quando PLAN_ACCESS_ENFORCED=1."""
+
+    def _dep(user: User = Depends(current_user), db: Session = Depends(get_db)) -> User:
+        from app.services import entitlements
+
+        entitlements.check(db, user, tool)
+        return user
+
+    return _dep

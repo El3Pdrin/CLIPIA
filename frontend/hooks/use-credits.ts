@@ -1,7 +1,7 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { BillingCycle, BillingProfile, FreePlan, PayMethod, Package, Page, Payment, Plan, Pricing, Subscription, Transaction, Wallet } from "@/lib/types";
+import type { Access, BillingCycle, BillingProfile, FreePlan, PayMethod, Package, Page, Payment, Plan, Pricing, Subscription, Transaction, UpgradeQuote, Wallet } from "@/lib/types";
 
 export function usePackages() {
   return useQuery({ queryKey: ["packages"], queryFn: () => api<Package[]>("/credits/packages"), staleTime: 5 * 60_000 });
@@ -68,6 +68,29 @@ export function useChangePlan() {
   );
 }
 
+/** Ferramentas liberadas e estado de pagamento (apenas exibição: o backend é a autoridade). */
+export function useAccess() {
+  return useQuery({ queryKey: ["access"], queryFn: () => api<Access>("/access"), staleTime: 30_000 });
+}
+
+export function useUpgradeQuote(planId: string | null) {
+  return useQuery({
+    queryKey: ["upgrade-quote", planId],
+    queryFn: () => api<UpgradeQuote>("/subscriptions/upgrade-quote", { query: { plan_id: planId! } }),
+    enabled: !!planId,
+    staleTime: 0,
+  });
+}
+
+export function useUpgrade() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { plan_id: string; method: PayMethod; cpf_cnpj?: string }) =>
+      api<{ subscription: Subscription }>("/subscriptions/upgrade", { method: "POST", body: v }),
+    onSuccess: (r) => qc.setQueryData(["subscription"], r.subscription),
+  });
+}
+
 export function useCancelSubscription() {
   return useSubscriptionMutation(() => api<{ subscription: Subscription }>("/subscriptions/cancel", { method: "POST" }));
 }
@@ -122,4 +145,6 @@ export function invalidateBalance(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["wallet"] });
   qc.invalidateQueries({ queryKey: ["transactions"] });
   qc.invalidateQueries({ queryKey: ["payments"] });
+  qc.invalidateQueries({ queryKey: ["access"] });
+  qc.invalidateQueries({ queryKey: ["subscription"] });
 }

@@ -158,11 +158,11 @@ def test_partial_capture_returns_difference_and_no_double_refund():
 
 def test_cancel_informs_policy_and_change_plan_on_next_charge(client):
     _, h = make_user()
-    _subscribe(client, h, plan="creator")
-    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h).json()["subscription"]
-    assert r["plan_id"] == "creator" and r["pending_plan"]["id"] == "pro"
+    _subscribe(client, h, plan="pro")
+    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h).json()["subscription"]
+    assert r["plan_id"] == "pro" and r["pending_plan"]["id"] == "creator"
     s = client.post(f"{API}/subscriptions/mock-charge", headers=h).json()["subscription"]
-    assert s["plan_id"] == "pro" and s["monthly_credits"] == 300 and s["pending_plan"] is None
+    assert s["plan_id"] == "creator" and s["monthly_credits"] == 120 and s["pending_plan"] is None
     assert _wallet(client, h)["balance"] == 120 + 300
     c = client.post(f"{API}/subscriptions/cancel", headers=h).json()["subscription"]
     assert c["cancel_at_period_end"] and c["after_end_policy"]

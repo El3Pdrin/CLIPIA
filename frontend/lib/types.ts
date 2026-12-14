@@ -121,6 +121,43 @@ export interface Plan {
   annual_monthly_equivalent_label?: string | null;
   annual_savings_cents?: number | null;
   annual_discount_percent?: number | null;
+  /** Ferramentas liberadas pelo plano (legacy = plano antigo com acesso total). */
+  tools?: ToolKey[];
+  legacy?: boolean;
+}
+
+export type ToolKey = "clips" | "youtube_basic" | "youtube_pro" | "batch" | "stories" | "characters" | "factory";
+
+/** Acesso calculado pelo backend (que verifica de novo em cada operação). */
+export interface Access {
+  enforced: boolean;
+  state: "free" | "ok" | "grace" | "blocked";
+  plan_id: string | null;
+  tools: ToolKey[];
+  plan_tools: ToolKey[];
+  can_generate: boolean;
+  paid_through: string | null;
+  grace_until: string | null;
+  labels: Record<ToolKey, string>;
+}
+
+export interface UpgradeQuote {
+  plan_id: string;
+  plan_name: string;
+  billing_cycle: BillingCycle;
+  amount_cents: number;
+  price_label: string;
+  prorated_cents: number;
+  minimum_applied: boolean;
+  days_left: number;
+  days_total: number;
+  credits_now: number;
+  monthly_credit_diff: number;
+  schedule: string[];
+  next_amount_cents: number;
+  next_price_label: string;
+  to_monthly_credits: number;
+  period_end: string;
 }
 
 export interface FreePlan {
@@ -131,6 +168,7 @@ export interface FreePlan {
   welcome_credits: number;
   features: string[];
   pending: string[];
+  tools?: ToolKey[];
 }
 
 export type BillingCycle = "monthly" | "annual";
@@ -160,6 +198,12 @@ export interface Subscription {
   next_charge?: { at: string | null; amount_cents: number; price_label: string; plan_id: string } | null;
   next_grant?: CreditGrant | null;
   after_end_policy?: string;
+  /** Upgrade aguardando o pagamento da diferença proporcional (nada muda antes da confirmação). */
+  pending_upgrade?: {
+    plan_id: string; plan_name: string; amount_cents: number; price_label: string; payment_id: string;
+    checkout_url: string | null; pix_qr_code: string | null; pix_qr_code_base64: string | null;
+    bank_slip_url: string | null; credits_now: number;
+  } | null;
 }
 
 export interface Package {

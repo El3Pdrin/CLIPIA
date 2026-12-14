@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { AlertTriangle, CalendarClock, Check, Crown, ExternalLink, FlaskConical, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, CalendarClock, Check, Copy, Crown, ExternalLink, FlaskConical, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -10,9 +10,14 @@ import { ErrorAlert } from "@/components/api-error";
 import { toast } from "@/components/ui/toast";
 import { NativeSelect } from "@/components/ui/select";
 import { BillingToggle } from "@/components/pricing/billing-toggle";
-import { useBillingProfile, useCancelSubscription, useChangePlan, useMockSubscriptionCharge, usePlans, useSubscribe, useSubscription } from "@/hooks/use-credits";
+import {
+  invalidateBalance, useAccess, useBillingProfile, useCancelSubscription, useChangePlan, useMockApprove, useMockSubscriptionCharge,
+  usePayment, usePlans, useSubscribe, useSubscription, useUpgrade, useUpgradeQuote,
+} from "@/hooks/use-credits";
+import { useQueryClient } from "@tanstack/react-query";
+import { PlanTools } from "@/components/pricing/plan-tools";
 import { formatBRL, formatCredits, formatDate } from "@/lib/format";
-import type { BillingCycle, PayMethod, Subscription } from "@/lib/types";
+import type { BillingCycle, PayMethod, Plan, Subscription } from "@/lib/types";
 import { BillingFields, documentOk } from "@/components/credits/billing-fields";
 import { cn } from "@/lib/utils";
 
@@ -32,8 +37,10 @@ export function SubscriptionPanel() {
         <Crown className="size-5 text-brand-light" /> Assinatura
       </h2>
       <p className="mb-4 text-sm text-fg-muted">
-        Uma única assinatura para todas as ferramentas. Os créditos do plano entram todo mês e se acumulam enquanto a assinatura estiver ativa.
+        Uma única assinatura e uma única carteira de créditos. Cada plano libera as ferramentas indicadas; os créditos do plano
+        entram todo mês e se acumulam enquanto a assinatura estiver ativa.
       </p>
+      <AccessBanner />
       <ErrorAlert error={sub.error} className="mb-4" />
       {sub.isLoading ? <Skeleton className="h-40" /> : current ? <CurrentPlan sub={current} /> : <PlansGrid />}
     </section>
@@ -46,6 +53,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
   const plans = usePlans();
   const change = useChangePlan();
   const [confirm, setConfirm] = React.useState(false);
+  const [upgradeTo, setUpgradeTo] = React.useState<string | null>(null);
   const st = STATUS[sub.status];
   const isMock = sub.is_test || sub.provider === "mock";
   const annual = sub.billing_cycle === "annual";
@@ -78,6 +86,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
               Até lá, seu plano atual continua valendo.
             </p>
           )}
+          {sub.pending_upgrade && <PendingUpgrade sub={sub} />}
           {sub.current_period_end && (
             <p className="mt-3 flex items-center gap-1.5 text-sm">
               <CalendarClock className="size-4 text-brand-light" />
@@ -132,8 +141,13 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
                 aria-label="Trocar plano"
                 className="h-8 w-auto text-sm"
                 value={target}
-                disabled={change.isPending}
-                onChange={(e) =>
+                disabled={change.isPending || !!sub.pending_upgrade}
+                onChange={(e) => {
+                  const p = plans.data?.find((x) => x.id === e.target.value);
+                  if (p && p.id !== sub.plan_id && planCharge(p, annual) > sub.amount_cents) {
+                    setUpgradeTo(p.id); // upgrade: vale após o pagamento da diferença proporcional
+                    return;
+                  }
                   change.mutate(e.target.value, {
                     onSuccess: (r) =>
                       toast.success(
@@ -141,8 +155,8 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
                         r.subscription?.pending_plan ? "O novo valor e os novos créditos valem a partir da próxima cobrança." : undefined,
                       ),
                     onError: (er) => toast.error("Não foi possível trocar o plano", er.message),
-                  })
-                }
+                  });
+                }}
               >
                 {!plans.data.some((p) => p.id === target) && (
                   <option value={target} disabled>
@@ -164,6 +178,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
           )}
         </div>
       </div>
+      <UpgradeDialog planId={upgradeTo} onClose={() => setUpgradeTo(null)} />
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -238,6 +253,7 @@ function PlansGrid() {
             </p>
           )}
           <p className="mt-1 text-sm text-brand-light">{formatCredits(p.monthly_credits)} todo mês</p>
+          <PlanTools plan={p} />
           <ul className="mt-4 flex-1 space-y-2 text-sm text-fg-muted">
             {p.features.map((f) => (
               <li key={f} className="flex gap-2">
@@ -264,6 +280,134 @@ function PlansGrid() {
         </Card>
       ))}
     </div>
+    </div>
+  );
+}
+
+function planCharge(p: Plan, annual: boolean): number {
+  return annual ? p.annual_price_cents ?? 0 : p.price_cents;
+}
+
+/** Tolerância de pagamento e bloqueio (estado calculado pelo backend). */
+export function AccessBanner() {
+  const access = useAccess();
+  const a = access.data;
+  if (!a?.enforced || (a.state !== "grace" && a.state !== "blocked")) return null;
+  const blocked = a.state === "blocked";
+  return (
+    <div role="alert" className={cn("mb-4 flex items-start gap-3 rounded-xl border p-3 text-sm",
+      blocked ? "border-red-500/30 bg-red-500/10 text-red-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200")}>
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+      <p>
+        {blocked
+          ? "O pagamento da assinatura está em atraso: novas gerações estão bloqueadas. Seus projetos e conteúdos continuam disponíveis."
+          : `O pagamento da assinatura venceu. Seu acesso segue normal até ${a.grace_until ? formatDate(a.grace_until) : "o fim da tolerância"}.`}{" "}
+        O acesso volta automaticamente quando o pagamento for confirmado.
+      </p>
+    </div>
+  );
+}
+
+function UpgradeDialog({ planId, onClose }: { planId: string | null; onClose: () => void }) {
+  const quote = useUpgradeQuote(planId);
+  const upgrade = useUpgrade();
+  const [method, setMethod] = React.useState<PayMethod>("pix");
+  const q = quote.data;
+  return (
+    <ConfirmDialog
+      open={!!planId}
+      onOpenChange={(v) => !v && onClose()}
+      title={q ? `Upgrade para o plano ${q.plan_name}` : "Upgrade de plano"}
+      confirmLabel={q ? `Gerar cobrança de ${q.price_label}` : "Gerar cobrança"}
+      loading={upgrade.isPending}
+      onConfirm={() => {
+        if (!planId || !q) return;
+        upgrade.mutate({ plan_id: planId, method }, {
+          onSuccess: (r) => {
+            onClose();
+            const url = r.subscription.pending_upgrade?.checkout_url;
+            if (url && method !== "pix") window.open(url, "_blank", "noopener,noreferrer");
+            toast.info("Cobrança do upgrade gerada", "O novo plano vale assim que o pagamento for confirmado.");
+          },
+          onError: (e) => toast.error("Não foi possível gerar o upgrade", e.message),
+        });
+      }}
+    >
+      {quote.isLoading ? <Skeleton className="h-24" /> : quote.error ? <ErrorAlert error={quote.error} /> : q && (
+        <div className="space-y-2 text-sm">
+          <p>
+            Diferença proporcional pelos {q.days_left} dias restantes do período pago: <strong>{q.price_label}</strong>
+            {q.minimum_applied ? " (valor mínimo de cobrança)" : ""}.
+          </p>
+          {q.credits_now > 0 && <p>{formatCredits(q.credits_now)} somados ao saldo assim que o pagamento for confirmado.</p>}
+          {q.schedule.length > 0 && (
+            <p>Nas próximas {q.schedule.length} liberações mensais do plano anual: mais {formatCredits(q.monthly_credit_diff)} por mês.</p>
+          )}
+          <p className="text-fg-muted">
+            A data da próxima cobrança não muda. A partir dela, o valor passa a {q.next_price_label} e o plano libera{" "}
+            {formatCredits(q.to_monthly_credits)} por mês. Nada muda antes da confirmação do pagamento.
+          </p>
+          <label className="flex items-center gap-2 pt-1">
+            Pagar com
+            <NativeSelect aria-label="Meio de pagamento" className="h-8 w-auto text-sm" value={method}
+              onChange={(e) => setMethod(e.target.value as PayMethod)}>
+              <option value="pix">Pix</option>
+              <option value="card">Cartão</option>
+              <option value="boleto">Boleto</option>
+            </NativeSelect>
+          </label>
+        </div>
+      )}
+    </ConfirmDialog>
+  );
+}
+
+function PendingUpgrade({ sub }: { sub: Subscription }) {
+  const u = sub.pending_upgrade!;
+  const approve = useMockApprove();
+  const qc = useQueryClient();
+  // Consulta o pagamento (o backend confirma no provedor); ao sair de "pendente", atualiza plano, saldo e acesso.
+  const pay = usePayment(u.payment_id);
+  const status = pay.data?.status;
+  React.useEffect(() => {
+    if (status && status !== "pending") invalidateBalance(qc);
+  }, [status, qc]);
+  const isMock = sub.is_test || sub.provider === "mock";
+  return (
+    <div className="mt-3 rounded-xl border border-brand/30 bg-brand/10 p-3 text-sm">
+      <p className="flex items-center gap-1.5 font-medium">
+        <ArrowUpCircle className="size-4 text-brand-light" /> Upgrade para o plano {u.plan_name} aguardando pagamento ({u.price_label})
+      </p>
+      <p className="mt-1 text-fg-muted">Seu plano atual continua valendo até o pagamento ser confirmado.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {u.checkout_url && (
+          <Button asChild size="sm">
+            <a href={u.checkout_url} target="_blank" rel="noopener noreferrer">Pagar agora <ExternalLink /></a>
+          </Button>
+        )}
+        {u.bank_slip_url && (
+          <Button asChild size="sm" variant="secondary">
+            <a href={u.bank_slip_url} target="_blank" rel="noopener noreferrer">Boleto <ExternalLink /></a>
+          </Button>
+        )}
+        {u.pix_qr_code && (
+          <Button size="sm" variant="secondary" onClick={() => {
+            void navigator.clipboard?.writeText(u.pix_qr_code ?? "");
+            toast.success("Código Pix copiado");
+          }}>
+            <Copy /> Copiar código Pix
+          </Button>
+        )}
+        {isMock && (
+          <Button size="sm" variant="secondary" loading={approve.isPending}
+            onClick={() => approve.mutate(u.payment_id, {
+              onSuccess: () => toast.success("Pagamento de teste aprovado"),
+              onError: (e) => toast.error("Falha na simulação", e.message),
+            })}>
+            <FlaskConical /> Simular pagamento (teste)
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

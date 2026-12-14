@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import current_user, idempotency_key
+from app.core.deps import current_user, idempotency_key, require_tool
 from app.core.ratelimit import limiter
 from app.core.security import sign
 from app.models import (
@@ -33,6 +33,7 @@ from app.providers import registry
 from app.providers.storage import LocalStorage
 from app.schemas import (
     ChangePlanIn,
+    UpgradeIn,
     FactoryQuoteIn,
     AssetOut,
     CharacterIn,
@@ -54,7 +55,7 @@ from app.schemas import (
     TransactionOut,
     WalletOut,
 )
-from app.services import cost_engine, credit_alerts, credits, library, payments, pricing, subscriptions
+from app.services import cost_engine, credit_alerts, credits, entitlements, library, payments, pricing, subscriptions
 from app.services import notifications as notif
 from app.services.community import profile_stats
 
@@ -151,6 +152,35 @@ def change_plan(data: ChangePlanIn, user: User = Depends(current_user), db: Sess
     except pricing.PricingError as e:
         raise HTTPException(400, str(e)) from None
     return {"subscription": subscriptions.serialize(sub, db)}
+
+
+@router.get("/subscriptions/upgrade-quote", tags=["subscriptions"])
+def upgrade_quote(plan_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    try:
+        q = subscriptions.upgrade_quote(db, user, plan_id[:32])
+    except pricing.PricingError as e:
+        raise HTTPException(400, str(e)) from None
+    db.commit()
+    return q
+
+
+@router.post("/subscriptions/upgrade", status_code=201, tags=["subscriptions"], dependencies=[Depends(limiter("checkout"))])
+def upgrade(data: UpgradeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Cria a cobrança da diferença proporcional. O plano só muda após a confirmação do pagamento pelo provedor."""
+    try:
+        subscriptions.start_upgrade(db, user, data.plan_id, data.method, data.cpf_cnpj)
+    except pricing.PricingError as e:
+        raise HTTPException(400, str(e)) from None
+    sub = subscriptions.current(db, user)
+    return {"subscription": subscriptions.serialize(sub, db)}
+
+
+@router.get("/access", tags=["subscriptions"])
+def my_access(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Ferramentas liberadas e estado de pagamento (o backend verifica de novo em cada operação)."""
+    out = entitlements.serialize(db, user)
+    db.commit()
+    return out
 
 
 @router.post("/subscriptions/cancel", tags=["subscriptions"])
@@ -454,7 +484,7 @@ def list_characters(user: User = Depends(current_user), db: Session = Depends(ge
 
 
 @router.post("/characters", response_model=CharacterOut, status_code=201, tags=["characters"])
-def create_character(data: CharacterIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_character(data: CharacterIn, user: User = Depends(require_tool("characters")), db: Session = Depends(get_db)):
     if db.scalar(select(func.count()).select_from(VideoCharacter).where(VideoCharacter.user_id == user.id)) >= 100:
         raise HTTPException(400, "Limite de 100 personagens")
     c = VideoCharacter(user_id=user.id, **data.model_dump())

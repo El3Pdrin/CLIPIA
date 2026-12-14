@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.deps import current_user
+from app.core.deps import current_user, require_tool
 from app.core.ratelimit import limiter
 from app.models import User, YoutubeBatchJob
 from app.services import youtube_batch as batches
@@ -46,7 +46,7 @@ def parse_list(body: PreviewIn, user: User = Depends(current_user)):
 
 
 @router.post("", status_code=201)
-def create_batch(body: batches.BatchIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_batch(body: batches.BatchIn, user: User = Depends(require_tool("batch")), db: Session = Depends(get_db)):
     b = batches.create(db, user, body)
     db.commit()
     return batches.serialize(db, user, b)
@@ -100,7 +100,7 @@ def quote(batch_id: uuid.UUID, user: User = Depends(current_user), db: Session =
 
 
 @router.post("/{batch_id}/start", dependencies=[Depends(limiter("generate"))])
-def start(batch_id: uuid.UUID, body: StartIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def start(batch_id: uuid.UUID, body: StartIn, user: User = Depends(require_tool("batch")), db: Session = Depends(get_db)):
     b = batches.start(db, user, batches.get_owned(db, user.id, batch_id), body.strategy)
     db.commit()
     batches.advance(db, b.id)
@@ -123,7 +123,7 @@ def cancel(batch_id: uuid.UUID, user: User = Depends(current_user), db: Session 
 
 
 @router.post("/{batch_id}/retry")
-def retry(batch_id: uuid.UUID, body: RetryIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def retry(batch_id: uuid.UUID, body: RetryIn, user: User = Depends(require_tool("batch")), db: Session = Depends(get_db)):
     b = batches.get_owned(db, user.id, batch_id)
     batches.retry(db, b, body.item_id)
     db.commit()

@@ -177,6 +177,8 @@ class PlanOut(BaseModel):
     annual_monthly_equivalent_label: str | None = None
     annual_savings_cents: int | None = None
     annual_discount_percent: float | None = None
+    tools: list[str] = []
+    legacy: bool = False
 
 
 class SubscribeIn(BaseModel):
@@ -188,6 +190,12 @@ class SubscribeIn(BaseModel):
 
 class ChangePlanIn(BaseModel):
     plan_id: str = Field(min_length=1, max_length=32)
+
+
+class UpgradeIn(BaseModel):
+    plan_id: str = Field(min_length=1, max_length=32)
+    method: Literal["pix", "card", "boleto"] = "pix"
+    cpf_cnpj: str | None = Field(default=None, max_length=20)
 
 
 class FactoryStepIn(BaseModel):
@@ -509,6 +517,10 @@ class PlanConfigIn(BaseModel):
     recommended: bool = False
     features: list[str] = Field(default_factory=list, max_length=12)
     pending: list[str] = Field(default_factory=list, max_length=12)
+    # Ferramentas liberadas pelo plano; legacy = plano antigo com acesso total.
+    tools: list[Literal["clips", "stories", "youtube_basic", "youtube_pro", "batch", "characters", "factory"]] = \
+        Field(default_factory=list, max_length=7)
+    legacy: bool = False
 
     @field_validator("pending")
     @classmethod

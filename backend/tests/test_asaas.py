@@ -208,20 +208,32 @@ def test_monthly_and_annual_subscriptions_change_and_cancel(client, asaas):
     _wh(client, "PAYMENT_CONFIRMED", nxt)
     _wh(client, "PAYMENT_CONFIRMED", nxt)  # outro evento do mesmo pagamento: sem crédito duplicado
     assert _balance(client, h) == 240
-    # troca de plano: novo valor nas próximas cobranças
-    client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h)
+    # upgrade: cobrança avulsa da diferença proporcional; o plano só muda após a confirmação no Asaas
+    assert client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h).json()["code"] == "upgrade_required"
+    q = client.get(f"{API}/subscriptions/upgrade-quote?plan_id=pro", headers=h).json()
+    r = client.post(f"{API}/subscriptions/upgrade", json={"plan_id": "pro", "method": "pix"}, headers=h)
+    assert r.status_code == 201 and r.json()["subscription"]["plan_id"] == "creator"
+    assert r.json()["subscription"]["pending_upgrade"]["amount_cents"] == q["amount_cents"]
+    upid = [k for k, v in asaas.payments.items() if not v.get("subscription")][-1]
+    assert asaas.payments[upid]["value"] == q["amount_cents"] / 100 and not [c for c in asaas.calls if c[0] == "PUT"]
+    _wh(client, "PAYMENT_CREATED", upid)
+    assert client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]["plan_id"] == "creator"
+    asaas.payments[upid]["status"] = "RECEIVED"
+    _wh(client, "PAYMENT_RECEIVED", upid)
+    _wh(client, "PAYMENT_CONFIRMED", upid)  # repetição: aplicado uma única vez
+    s = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
+    assert s["plan_id"] == "pro" and s["amount_cents"] == 5990 and _balance(client, h) == 240 + q["credits_now"]
     put = [c for c in asaas.calls if c[0] == "PUT"][-1][2]
     assert put["value"] == 59.9 and put["updatePendingPayments"] is True
     up = asaas.add_sub_payment(sid, value=59.9)
     asaas.payments[up]["status"] = "RECEIVED"
     _wh(client, "PAYMENT_RECEIVED", up)
-    s = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
-    assert s["plan_id"] == "pro" and _balance(client, h) == 540
+    assert _balance(client, h) == 540 + q["credits_now"]
     # cancelamento: DELETE no Asaas; créditos preservados; evento do Asaas é idempotente
     c = client.post(f"{API}/subscriptions/cancel", headers=h).json()["subscription"]
     assert c["cancel_at_period_end"] and asaas.subs[sid].get("deleted")
     assert _wh(client, "SUBSCRIPTION_DELETED", sub_id=sid).json()["status"] == "processed"
-    assert _balance(client, h) == 540
+    assert _balance(client, h) == 540 + q["credits_now"]
 
     _, h2 = make_user()
     a = client.post(f"{API}/subscriptions", json={"plan_id": "pro", "billing_cycle": "annual", "method": "card", "cpf_cnpj": CPF},
@@ -359,27 +371,27 @@ def test_webhook_unknown_event_and_foreign_payment_never_grant_credits(client, a
 
 def test_change_plan_response_shows_current_and_scheduled_plan(client, asaas):
     _, h = make_user()
-    client.post(f"{API}/subscriptions", json={"plan_id": "creator", "billing_cycle": "monthly", "method": "boleto", "cpf_cnpj": CPF},
+    client.post(f"{API}/subscriptions", json={"plan_id": "pro", "billing_cycle": "monthly", "method": "boleto", "cpf_cnpj": CPF},
                 headers=h)
     client.post(f"{API}/subscriptions/mock-charge", headers=h)
     before = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
-    assert before["pending_plan"] is None and before["next_charge"]["amount_cents"] == 2990
-    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h)
+    assert before["pending_plan"] is None and before["next_charge"]["amount_cents"] == 5990
+    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h)
     s = r.json()["subscription"]
     assert r.status_code == 200
-    # plano atual sem alteração antes da próxima cobrança
-    assert (s["plan_id"], s["plan_name"], s["status"], s["monthly_credits"], s["amount_cents"]) == ("creator", "Creator", "active", 120, 2990)
+    # plano atual sem alteração antes da próxima cobrança (downgrade)
+    assert (s["plan_id"], s["plan_name"], s["status"], s["monthly_credits"], s["amount_cents"]) == ("pro", "Pro", "active", 300, 5990)
     # plano agendado: nome, créditos, valor aplicável e data prevista (= fim do período atual)
     pp = s["pending_plan"]
-    assert (pp["id"], pp["name"], pp["monthly_credits"], pp["amount_cents"], pp["price_label"]) == ("pro", "Pro", 300, 5990, "R$ 59,90")
+    assert (pp["id"], pp["name"], pp["monthly_credits"], pp["amount_cents"], pp["price_label"]) == ("creator", "Creator", 120, 2990, "R$ 29,90")
     assert pp["effective_at"] == s["current_period_end"] and pp["effective_at"]
-    assert s["next_charge"] == {"at": s["current_period_end"], "amount_cents": 5990, "price_label": "R$ 59,90", "plan_id": "pro"}
-    assert _balance(client, h) == 120  # créditos do novo plano só na próxima cobrança
+    assert s["next_charge"] == {"at": s["current_period_end"], "amount_cents": 2990, "price_label": "R$ 29,90", "plan_id": "creator"}
+    assert _balance(client, h) == 300  # créditos do novo plano só na próxima cobrança
     me = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
-    assert me["pending_plan"]["id"] == "pro" and me["plan_id"] == "creator"  # exibido de forma consistente
+    assert me["pending_plan"]["id"] == "creator" and me["plan_id"] == "pro"  # exibido de forma consistente
     # desfazer a troca volta ao valor atual
-    s = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h).json()["subscription"]
-    assert s["pending_plan"] is None and s["next_charge"]["amount_cents"] == 2990
+    s = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "pro"}, headers=h).json()["subscription"]
+    assert s["pending_plan"] is None and s["next_charge"]["amount_cents"] == 5990
 
 
 def test_local_payment_recorded_before_provider_and_marked_on_failure(client, asaas):

@@ -255,10 +255,10 @@ class MockPaymentProvider(PaymentProvider):
     def cancel_subscription(self, provider_subscription_id):
         self.set_subscription_status(provider_subscription_id, "cancelled")
 
-    def add_charge(self, sid: str, amount_cents: int, status: str = "approved") -> str:
+    def add_charge(self, sid: str, amount_cents: int, status: str = "approved", due_date=None) -> str:
         cid = f"mock-charge-{uuid.uuid4().hex[:12]}"
         self._charges[cid] = {"id": cid, "subscription_id": sid, "status": status, "provider_status": status,
-                              "transaction_amount": amount_cents / 100}
+                              "transaction_amount": amount_cents / 100, "due_date": due_date}
         return cid
 
     def get_subscription_charge(self, charge_id):

@@ -465,6 +465,17 @@ def update_pricing(data: PricingUpdateIn, request: Request, admin: User = Depend
         put("PACKAGES", None)
     elif data.packages is not None:
         put("PACKAGES", [p.model_dump() for p in data.packages])
+    if data.reset_plans or data.plans is not None:
+        # Plano com assinantes não pode sumir da configuração (renovação, nome e troca dependem dele): desative-o.
+        new_ids = {p["id"] for p in pricing.default_plans()} if data.reset_plans else {p.id for p in data.plans}
+        in_use = set()
+        for pid, pending in db.execute(select(Subscription.plan_id, Subscription.pending_plan_id)
+                                       .where(Subscription.status != "canceled")).all():
+            in_use |= {pid, pending} - {None}
+        missing = sorted(in_use - new_ids)
+        if missing:
+            raise HTTPException(422, f"Plano(s) com assinantes não podem ser removidos: {', '.join(missing)}. "
+                                     "Desative-os (ativo = não) para parar novas vendas.")
     if data.reset_plans:
         put("PLANS", None)
     elif data.plans is not None:

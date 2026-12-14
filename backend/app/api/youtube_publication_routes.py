@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import current_user
+from app.core.deps import current_user, require_tool
 from app.models import User, YoutubePublication
 from app.services import youtube as yt
 from app.services import youtube_publish as pubs
@@ -50,7 +50,7 @@ def list_publications(view: Literal["queue", "history", "all"] = "queue", status
 
 
 @router.post("", status_code=201)
-def create_publication(body: CreateIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_publication(body: CreateIn, user: User = Depends(require_tool("youtube_pro")), db: Session = Depends(get_db)):
     pub = pubs.create_from_production(db, user, body.project_id)
     db.commit()
     return pubs.serialize(db, pub)
@@ -98,7 +98,7 @@ def review_publication(pub_id: uuid.UUID, user: User = Depends(current_user), db
 
 
 @router.post("/{pub_id}/confirm")
-def confirm_publication(pub_id: uuid.UUID, body: ConfirmIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def confirm_publication(pub_id: uuid.UUID, body: ConfirmIn, user: User = Depends(require_tool("youtube_pro")), db: Session = Depends(get_db)):
     if not ratelimit.hit(f"ytpublish:{user.id}", 20, 3600):
         raise HTTPException(429, "Muitas publicações em pouco tempo. Aguarde um pouco.")
     pub = pubs.get_owned(db, user.id, pub_id)

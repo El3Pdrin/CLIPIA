@@ -135,6 +135,11 @@ class Settings(BaseSettings):
     ADDON_CREDITS_VALID_DAYS: int = 0
     SUBSCRIPTION_CREDITS_EXPIRE_DAYS_AFTER_END: int = 0  # após o fim da assinatura; 0 = continuam válidos
     ADDON_REQUIRES_SUBSCRIPTION: int = 1  # 1 = pacotes adicionais só para assinantes ativos
+    # Permissões por plano: 0 = desligado (todas as ferramentas liberadas, comportamento anterior).
+    PLAN_ACCESS_ENFORCED: int = 0
+    SUBSCRIPTION_GRACE_DAYS: int = 3  # dias corridos após o vencimento com acesso normal
+    UPGRADE_MIN_CHARGE_CENTS: int = 500  # valor mínimo da cobrança proporcional do upgrade (confirmar no Sandbox)
+    FREE_PLAN_TOOLS: str = "clips,youtube_basic"  # ferramentas de quem não tem plano
     TARGET_MARGIN_PERCENT: int = 60  # meta de margem bruta sobre o custo direto (não é garantia)
     REVENUE_PER_CREDIT_OVERRIDE_MILLICENTS: int = 0  # 0 = automático (menor receita efetiva por crédito)
     PRICE_CLIP_RERENDER_TRIM: int = 1

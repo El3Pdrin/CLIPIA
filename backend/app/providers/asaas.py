@@ -129,6 +129,7 @@ class AsaasProvider(PaymentProvider):
             "external_reference": d.get("externalReference"),
             "transaction_amount": d.get("value"),
             "subscription_id": d.get("subscription"),
+            "due_date": d.get("dueDate"),
         }
 
     def verify_webhook(self, *, headers, query):
@@ -179,7 +180,8 @@ class AsaasProvider(PaymentProvider):
     def get_subscription_charge(self, charge_id):
         info = self.get_payment(charge_id)
         return {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
-                "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"]}
+                "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
+                "due_date": info.get("due_date")}
 
     # ---------- somente Sandbox
     def sandbox_confirm(self, provider_payment_id: str) -> None:

@@ -58,4 +58,7 @@ def credit_lots_tick() -> dict:
         granted = subscriptions.grant_due(db)
         expired = credits.expire_lots(db)
         db.commit()
-    return {"granted": granted, "expired": expired}
+        synced = subscriptions.sync_pending_changes(db)
+        overdue = subscriptions.notify_overdue(db)
+        db.commit()
+    return {"granted": granted, "expired": expired, "synced": synced, "overdue": overdue}

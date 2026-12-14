@@ -218,11 +218,14 @@ class Payment(TimestampMixin, Base):
     subscription_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("subscriptions.id", ondelete="RESTRICT"), index=True)
     billing_cycle: Mapped[str] = mapped_column(String(8), default="monthly", nullable=False)
     bank_slip_url: Mapped[str | None] = mapped_column(Text)
+    due_date: Mapped[date | None] = mapped_column(Date)  # vencimento da cobrança no provedor
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_payment_idem"),
         CheckConstraint("status in ('pending','approved','rejected','refunded')", name="ck_payment_status"),
-        CheckConstraint("amount_cents > 0 and credits > 0", name="ck_payment_positive"),
+        # credits pode ser 0 somente no upgrade (a diferença de créditos é proporcional e pode arredondar para 0).
+        CheckConstraint("amount_cents > 0 and (credits > 0 or (method = 'upgrade' and credits >= 0))",
+                        name="ck_payment_positive"),
     )
 
 
@@ -659,11 +662,45 @@ class Subscription(TimestampMixin, Base):
     billing_cycle: Mapped[str] = mapped_column(String(8), default="monthly", nullable=False)
     # Troca de plano agendada: vale a partir da próxima cobrança (sem cobrança proporcional).
     pending_plan_id: Mapped[str | None] = mapped_column(String(32))
+    pending_plan_effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (
         CheckConstraint("status in ('pending','active','past_due','canceled')", name="ck_subscription_status"),
         CheckConstraint("billing_cycle in ('monthly','annual')", name="ck_subscription_cycle"),
         CheckConstraint("amount_cents > 0 and monthly_credits > 0", name="ck_subscription_positive"),
+    )
+
+
+class SubscriptionChange(TimestampMixin, Base):
+    """Upgrade com cobrança proporcional: aplicado uma única vez, somente após o pagamento confirmado."""
+
+    __tablename__ = "subscription_changes"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uid)
+    subscription_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("subscriptions.id", ondelete="RESTRICT"), index=True, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), default="upgrade", nullable=False)
+    from_plan_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_plan_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    billing_cycle: Mapped[str] = mapped_column(String(8), nullable=False)
+    from_amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    from_monthly_credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    to_amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)  # valor das próximas cobranças
+    to_monthly_credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)  # diferença proporcional cobrada agora
+    credits_now: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    monthly_credit_diff: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    schedule: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # anual: liberações futuras (ISO)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    provider_synced: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    events: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    __table_args__ = (
+        CheckConstraint("status in ('pending','applied','canceled','stale','reverted')", name="ck_sub_change_status"),
+        CheckConstraint("kind in ('upgrade')", name="ck_sub_change_kind"),
+        CheckConstraint("amount_cents > 0 and credits_now >= 0 and monthly_credit_diff >= 0", name="ck_sub_change_values"),
     )
 
 

@@ -13,6 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { useAdminPricing, useUpdatePricing, type AdminPricing, type ModelCost, type PackageCfg, type PlanCfg } from "@/hooks/use-admin";
 import { NativeSelect } from "@/components/ui/select";
 import { formatBRL } from "@/lib/format";
+import { TOOL_LABELS, TOOL_ORDER } from "@/lib/constants";
 
 type Pending = Parameters<ReturnType<typeof useUpdatePricing>["mutate"]>[0];
 
@@ -39,9 +40,9 @@ function Editor({ data }: { data: AdminPricing }) {
     data.packages.map(({ id, name, credits, price_cents, active }) => ({ id, name, credits, price_cents, active: active ?? true })),
   );
   const [plans, setPlans] = React.useState<PlanCfg[]>(
-    data.plans.map(({ id, name, monthly_credits, price_cents, annual_price_cents, active, recommended, features, pending }) => ({
+    data.plans.map(({ id, name, monthly_credits, price_cents, annual_price_cents, active, recommended, features, pending, tools, legacy }) => ({
       id, name, monthly_credits, price_cents, annual_price_cents: annual_price_cents ?? null, active: active ?? true,
-      recommended: !!recommended, features, pending: pending ?? [],
+      recommended: !!recommended, features, pending: pending ?? [], tools: tools ?? [], legacy: !!legacy,
     })),
   );
   const [models, setModels] = React.useState<ModelCost[]>(data.model_costs ?? []);
@@ -131,7 +132,7 @@ function Editor({ data }: { data: AdminPricing }) {
         rows={plans}
         setRows={setPlans}
         creditsKey="monthly_credits"
-        blank={{ id: "", name: "", monthly_credits: 200, price_cents: 2990, annual_price_cents: null, active: true, recommended: false, features: [], pending: [] }}
+        blank={{ id: "", name: "", monthly_credits: 200, price_cents: 2990, annual_price_cents: null, active: true, recommended: false, features: [], pending: [], tools: [], legacy: false }}
         onSave={() => submit({ plans })}
         onReset={() => submit({ reset_plans: true })}
         withFeatures
@@ -243,6 +244,22 @@ function ListEditor<T extends PackageCfg | PlanCfg>({
                   value={(r.pending ?? []).join("; ")}
                   onChange={(v) => set(i, { pending: v.split(";").map((f) => f.trimStart()) } as unknown as Partial<T>)}
                 />
+                <fieldset className="sm:col-span-2">
+                  <legend className="mb-1 text-xs text-fg-muted">
+                    Ferramentas liberadas (verificadas no backend quando &quot;Aplicar permissões por plano&quot; = 1)
+                  </legend>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                    <Check label="Plano antigo: acesso total" checked={!!(r as PlanCfg).legacy}
+                      onChange={(c) => set(i, { legacy: c } as unknown as Partial<T>)} />
+                    {TOOL_ORDER.map((t) => {
+                      const cur = (r as PlanCfg).tools ?? [];
+                      return (
+                        <Check key={t} label={TOOL_LABELS[t]} checked={!!(r as PlanCfg).legacy || cur.includes(t)}
+                          onChange={(c) => set(i, { tools: c ? [...cur, t] : cur.filter((x) => x !== t) } as unknown as Partial<T>)} />
+                      );
+                    })}
+                  </div>
+                </fieldset>
               </div>
             )}
             <div className="sm:col-span-5">

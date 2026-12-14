@@ -1,4 +1,4 @@
-import type { Package } from "./types";
+import type { Package, ToolKey } from "./types";
 
 export const FALLBACK_PACKAGES: Package[] = [
   { id: "pequeno", name: "Pequeno", credits: 100, price_cents: 2490, price_label: "R$ 24,90", price_per_credit_cents: 24.9 },
@@ -6,6 +6,18 @@ export const FALLBACK_PACKAGES: Package[] = [
   { id: "grande", name: "Grande", credits: 600, price_cents: 11990, price_label: "R$ 119,90", price_per_credit_cents: 19.98 },
   { id: "premium", name: "Premium", credits: 1500, price_cents: 24990, price_label: "R$ 249,90", price_per_credit_cents: 16.66 },
 ];
+
+/** Nomes das ferramentas liberadas por plano (o backend decide o acesso). */
+export const TOOL_LABELS: Record<ToolKey, string> = {
+  clips: "AI Clips",
+  youtube_basic: "Estúdio YouTube: ideias, roteiro, títulos e thumbnails",
+  youtube_pro: "Estúdio YouTube: produção, estilos e publicação",
+  batch: "Produções em lote",
+  stories: "AI Video 3D",
+  characters: "Personagens personalizados",
+  factory: "AI Video Factory",
+};
+export const TOOL_ORDER: ToolKey[] = ["clips", "youtube_basic", "youtube_pro", "batch", "stories", "characters", "factory"];
 
 export const STORY_DURATIONS = [30, 60, 120, 300] as const;
 

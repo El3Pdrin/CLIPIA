@@ -43,10 +43,12 @@ import {
 import { useLogout, useMe } from "@/hooks/use-auth";
 import { useMarkNotification, useNotifications } from "@/hooks/use-misc";
 import { useMyStats } from "@/hooks/use-projects";
+import { useAccess } from "@/hooks/use-credits";
+import { Lock as LockIcon } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { formatCredits, formatDateTime, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Me } from "@/lib/types";
+import type { Me, ToolKey } from "@/lib/types";
 
 export type NavItem = {
   href: string;
@@ -57,6 +59,8 @@ export type NavItem = {
   match?: (pathname: string, search: URLSearchParams) => boolean;
   /** Recurso ainda não disponível: exibido sem link, com selo "Em breve". */
   soon?: boolean;
+  /** Ferramenta exigida pelo plano (apenas indicação visual; o backend bloqueia as operações). */
+  tool?: ToolKey;
 };
 
 export function profileHref(me: Me | null) {
@@ -67,15 +71,15 @@ export function profileHref(me: Me | null) {
 export function buildAppNav(): NavItem[] {
   return [
     { href: "/app", label: "Dashboard", icon: LayoutDashboard, section: "Início" },
-    { href: "/app/clips", label: "AI Clips", icon: Clapperboard, section: "Criar" },
-    { href: "/app/stories", label: "AI Video 3D", icon: Box, section: "Criar" },
-    { href: "/app/youtube", label: "Estúdio YouTube", icon: PlaySquare, section: "Criar" },
+    { href: "/app/clips", label: "AI Clips", icon: Clapperboard, section: "Criar", tool: "clips" },
+    { href: "/app/stories", label: "AI Video 3D", icon: Box, section: "Criar", tool: "stories" },
+    { href: "/app/youtube", label: "Estúdio YouTube", icon: PlaySquare, section: "Criar", tool: "youtube_basic" },
     // Ainda sem implementação própria: sinalizada como "Em breve" (Produções em Lote segue no Estúdio YouTube).
     { href: "#", label: "AI Video Factory", icon: Factory, section: "Criar", soon: true },
     { href: "/app/projetos", label: "Meus Projetos", icon: FolderOpen, section: "Organizar" },
     { href: "/app/biblioteca", label: "Biblioteca", icon: Library, section: "Organizar" },
     { href: "/app/calendario", label: "Calendário", icon: CalendarDays, section: "Organizar" },
-    { href: "/app/personagens", label: "Personagens", icon: Users, section: "Organizar" },
+    { href: "/app/personagens", label: "Personagens", icon: Users, section: "Organizar", tool: "characters" },
     { href: "/app/comunidade", label: "Comunidade", icon: Globe, section: "Comunidade" },
     { href: "/app/creditos", label: "Créditos e Plano", icon: Crown, section: "Conta" },
     { href: "/app/configuracoes", label: "Configurações", icon: Settings, section: "Conta" },
@@ -94,6 +98,8 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
   collapsed?: boolean;
 }) {
   const pathname = usePathname() ?? "";
+  const access = useAccess().data;
+  const locked = (t?: ToolKey) => !!(t && access?.enforced && !access.tools.includes(t));
   return (
     <>
       {items.map((it, i) => {
@@ -137,6 +143,9 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
                   active ? "opacity-100" : "scale-y-0 opacity-0")} />
                 <Icon className={cn("size-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110", active ? "text-brand-light" : "")} />
                 {!collapsed && <span className="truncate">{it.label}</span>}
+                {!collapsed && locked(it.tool) && (
+                  <LockIcon className="ml-auto size-3.5 shrink-0 text-fg-muted/70" aria-label="Não incluído no seu plano" />
+                )}
                 {tip}
               </Link>
             )}

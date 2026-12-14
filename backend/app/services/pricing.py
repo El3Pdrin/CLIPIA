@@ -33,6 +33,9 @@ EDITABLE = {
     "ADDON_CREDITS_VALID_DAYS": ("Validade dos créditos adicionais (dias; 0 = não expiram)", "Créditos", 0, 3_650),
     "SUBSCRIPTION_CREDITS_EXPIRE_DAYS_AFTER_END": ("Créditos de assinatura após o fim do plano (dias; 0 = continuam válidos)", "Créditos", 0, 3_650),
     "ADDON_REQUIRES_SUBSCRIPTION": ("Pacotes adicionais só para assinantes (1 = sim, 0 = não)", "Créditos", 0, 1),
+    "PLAN_ACCESS_ENFORCED": ("Aplicar permissões por plano (1 = sim, 0 = não)", "Planos", 0, 1),
+    "SUBSCRIPTION_GRACE_DAYS": ("Tolerância após o vencimento (dias corridos)", "Planos", 0, 30),
+    "UPGRADE_MIN_CHARGE_CENTS": ("Valor mínimo da cobrança de upgrade (centavos)", "Planos", 100, 100_000),
     "TARGET_MARGIN_PERCENT": ("Meta de margem bruta (%)", "Financeiro", 0, 95),
     "REVENUE_PER_CREDIT_OVERRIDE_MILLICENTS": ("Receita por crédito (milésimos de centavo; 0 = automático)", "Financeiro", 0, 10_000_000),
     "PRICE_CLIP_RERENDER_TRIM": ("Clipes: novo corte/render", "Clipes", 0, 1_000),
@@ -50,6 +53,8 @@ EDITABLE = {
     "CREDIT_BASE_PACK_CREDITS": ("Referência: créditos do pacote base", "Referência comercial", 1, 100_000),
     "CREDIT_BASE_PACK_PRICE_CENTS": ("Referência: preço do pacote base (centavos)", "Referência comercial", 1, 10_000_000),
 }
+# Planos comerciais antigos: sem ferramentas configuradas, mantêm acesso total (assinantes preservados).
+LEGACY_PLAN_IDS = frozenset({"creator", "pro", "studio", "agency"})
 OVERRIDE_TTL = 15
 _lock = threading.Lock()
 _cache: dict = {"at": 0.0, "data": None}
@@ -101,6 +106,7 @@ def free_plan() -> dict:
     p.setdefault("pending", [])
     p["monthly_credits"] = 0
     p["welcome_credits"] = value("WELCOME_CREDITS")
+    p["tools"] = [t.strip() for t in get_settings().FREE_PLAN_TOOLS.split(",") if t.strip()]
     p["price_label"] = brl(0)
     return p
 
@@ -136,6 +142,8 @@ def plans(include_inactive: bool = False) -> list[dict]:
         p.setdefault("features", [])
         p.setdefault("pending", [])
         p.setdefault("recommended", False)
+        p.setdefault("tools", [])
+        p.setdefault("legacy", p["id"] in LEGACY_PLAN_IDS and not p["tools"])
         p["price_label"] = brl(p["price_cents"])
         p["price_per_credit_cents"] = round(p["price_cents"] / p["monthly_credits"], 2)
         annual = p.get("annual_price_cents")
