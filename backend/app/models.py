@@ -194,6 +194,27 @@ class WebhookEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class BillingRun(Base):
+    """Execuções da reconciliação financeira (worker billing): uma linha por rodada (id = id da task)."""
+
+    __tablename__ = "billing_runs"
+    __table_args__ = (
+        CheckConstraint("status in ('running','success','partial','failed','interrupted')", name="ck_billing_run_status"),
+        Index("ix_billing_runs_status_started", "status", "started_at"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task: Mapped[str] = mapped_column(String(48), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    processed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    errors: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(300))
+    worker: Mapped[str | None] = mapped_column(String(120))
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
 class Payment(TimestampMixin, Base):
     __tablename__ = "payments"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uid)

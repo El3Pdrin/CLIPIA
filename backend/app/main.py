@@ -147,5 +147,16 @@ def ready():
     except Exception:
         log.exception("Readiness: banco indisponível")
         checks["database"] = "error"
-    ok = all(v == "ok" for v in checks.values())
-    return JSONResponse({"status": "ok" if ok else "unavailable", "checks": checks}, status_code=200 if ok else 503)
+    # Reconciliação financeira (worker billing): problema aqui DEGRADA, mas não tira a API do ar (continua 200).
+    # Resposta pública: só códigos dos problemas; detalhes ficam no painel admin.
+    from app.services import billing_monitor
+
+    billing = {"status": "not_required", "problems": []}
+    if billing_monitor.required():
+        b = billing_monitor.check()
+        billing = {"status": b["status"], "problems": b["problems"]}
+    checks["billing"] = billing["status"]
+    if checks["database"] != "ok":
+        return JSONResponse({"status": "unavailable", "checks": checks, "billing": billing}, status_code=503)
+    return JSONResponse({"status": "degraded" if billing["status"] == "degraded" else "ok", "checks": checks,
+                         "billing": billing}, status_code=200)

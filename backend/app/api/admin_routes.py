@@ -273,6 +273,14 @@ def finance(admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     }
 
 
+@router.get("/monitoring/billing")
+def billing_monitoring(admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Saúde da reconciliação financeira: execuções, Redis, fila billing, worker e beat (somente administradores)."""
+    from app.services import billing_monitor
+
+    return billing_monitor.check(history=20, db=db)
+
+
 @router.get("/costs")
 def costs(admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     rows = db.execute(select(GenerationJob.type, GenerationJob.is_mock, func.count(), func.coalesce(func.sum(GenerationJob.provider_cost_cents), 0),

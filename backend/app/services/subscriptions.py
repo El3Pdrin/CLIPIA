@@ -905,7 +905,7 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
     2) cobranças pagas/vencidas/estornadas cujo webhook se perdeu: aplicadas pelo mesmo caminho do webhook (apply_charge).
     Cada assinatura é processada com trava de linha, dados recarregados e condições conferidas de novo sob a trava."""
     provider = registry.get_payment()
-    out = {"recovered": 0, "orphans_canceled": 0, "charges_applied": 0, "errors": 0}
+    out = {"checked": 0, "recovered": 0, "orphans_canceled": 0, "charges_applied": 0, "errors": 0}
     if provider.is_mock or not provider.configured():
         return out
 
@@ -935,6 +935,7 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             if sub is None or (sub.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
                 db.rollback()
                 continue
+            out["checked"] += 1
             found = find_lost_subscription(db, sub, provider)
             if found and found.get("ambiguous"):
                 pass  # registrado para revisão manual; nada é adotado nem cancelado
@@ -962,6 +963,7 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             if sub is None:
                 db.rollback()
                 continue
+            out["checked"] += 1
             psid, uid = sub.provider_subscription_id, sub.user_id
             charges = provider.list_subscription_charges(psid)
             # pagas/estornadas antes das vencidas, cada grupo por vencimento: o resultado não depende da ordem da API e

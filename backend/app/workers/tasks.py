@@ -32,25 +32,50 @@ RECONCILE_LOCK = "lock:payments.reconcile"
 RECONCILE_BUDGET_SECONDS = 600  # a rodada para de pegar registros novos após 10 min (o restante fica para a próxima)
 
 
-@celery_app.task(name="payments.reconcile", soft_time_limit=900, time_limit=1200)
-def payments_reconcile_task() -> dict:
-    """Uma rodada por vez (trava no Redis com expiração): rodadas atrasadas ou reentregues não rodam em paralelo."""
+@celery_app.task(name="payments.reconcile", bind=True, soft_time_limit=900, time_limit=1200)
+def payments_reconcile_task(self) -> dict:
+    """Uma rodada por vez (trava no Redis com expiração): rodadas atrasadas ou reentregues não rodam em paralelo.
+    Cada rodada que roda de fato é registrada em billing_runs (o registro nunca interrompe a reconciliação)."""
     import time
     import uuid
 
     import redis
+    from celery.exceptions import SoftTimeLimitExceeded
 
     from app.core.config import get_settings
+    from app.services import billing_monitor
 
     r = redis.Redis.from_url(get_settings().REDIS_URL, socket_connect_timeout=2, socket_timeout=5)
     token = uuid.uuid4().hex
     if not r.set(RECONCILE_LOCK, token, nx=True, ex=1200):
-        return {"skipped": "outra rodada em andamento"}
+        return {"skipped": "outra rodada em andamento"}  # não é execução: não conta como sucesso nem falha
+    run_id = str(getattr(self.request, "id", None) or token)[:64]
+    started = time.monotonic()
+    billing_monitor.run_started(run_id)
     try:
-        return maintenance.payments_reconcile_tick(deadline=time.monotonic() + RECONCILE_BUDGET_SECONDS)
+        out = maintenance.payments_reconcile_tick(deadline=time.monotonic() + RECONCILE_BUDGET_SECONDS)
+    except SoftTimeLimitExceeded as e:
+        billing_monitor.run_finished(run_id, started, error=e, interrupted=True)
+        raise
+    except BaseException as e:
+        billing_monitor.run_finished(run_id, started, error=e, interrupted=not isinstance(e, Exception))
+        raise
     finally:
-        if r.get(RECONCILE_LOCK) == token.encode():
-            r.delete(RECONCILE_LOCK)
+        try:
+            if r.get(RECONCILE_LOCK) == token.encode():
+                r.delete(RECONCILE_LOCK)
+        except redis.RedisError:
+            pass  # a trava expira sozinha (ex=1200)
+    billing_monitor.run_finished(run_id, started, out=out)
+    return out
+
+
+@celery_app.task(name="billing.heartbeat", ignore_result=True)
+def billing_heartbeat_task() -> None:
+    """Tique do monitoramento: agendado pelo beat e executado na fila billing (prova beat → fila → worker)."""
+    from app.services import billing_monitor
+
+    billing_monitor.tick()
 
 
 @celery_app.task(name="youtube.sync_channels")

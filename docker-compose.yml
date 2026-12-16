@@ -15,6 +15,11 @@ x-backend: &backend
     - storage:/data/storage
     - work:/data/work
   restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
 
 services:
   db:
@@ -79,8 +84,15 @@ services:
     # Reconciliação de pagamentos (fila "billing"): separada dos renders para nunca bloquear a geração de vídeos.
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "billing", "--concurrency", "1", "--loglevel", "INFO"]
+    # Saudável = o worker responde a um ping pelo broker (não basta o processo existir).
     healthcheck:
-      disable: true
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+    # Encerramento seguro: SIGTERM = warm shutdown; a rodada em andamento termina (orçamento de 10 min) antes de sair.
+    stop_grace_period: 12m
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -90,8 +102,13 @@ services:
   beat:
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel", "INFO", "--schedule", "/data/work/celerybeat-schedule"]
+    # Saudável = heartbeat do beat gravado no Redis há menos de 2 min.
     healthcheck:
-      disable: true
+      test: ["CMD", "python", "-m", "app.workers.healthcheck", "beat"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully

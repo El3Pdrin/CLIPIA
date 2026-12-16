@@ -42,6 +42,12 @@ A ordem de inicialização é:
 2. `migrate` roda `alembic upgrade head` uma vez.
 3. `api`, `worker`, `worker-billing` (reconciliação de pagamentos, fila `billing`) e `beat` sobem.
 
+Monitoramento da reconciliação financeira:
+- `GET /api/v1/health/ready` responde `status: "degraded"` (HTTP 200) com códigos em `billing.problems` quando o Redis, a fila `billing`, o `worker-billing` ou o `beat` param, quando a reconciliação não tem rodada bem-sucedida há mais de 2 h ou quando a última rodada falhou/travou. Só o banco indisponível gera 503.
+- Detalhes (execuções, duração, registros, erros, motivos) em Admin → Financeiro, seção "Monitoramento financeiro".
+- `worker-billing` é saudável só quando responde a `celery inspect ping`; `beat`, quando o heartbeat no Redis tem menos de 2 min. O Docker reinicia containers que saem (`restart: unless-stopped`), mas não reinicia um container apenas "unhealthy": configure um alerta no `/health/ready` ou um reiniciador externo.
+- `stop_grace_period: 12m` no `worker-billing`: o `docker compose stop` espera a rodada em andamento terminar.
+
 Para atualizar a versão, rode `git pull` e depois `docker compose up -d --build`. As migrations rodam automaticamente.
 
 Volumes persistentes:

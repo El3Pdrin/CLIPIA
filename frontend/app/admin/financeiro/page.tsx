@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AdminQueryState, MetricsGrid } from "@/components/admin/admin-ui";
+import { BillingMonitorSection } from "@/components/admin/billing-monitor";
 import { useAdminObject } from "@/hooks/use-admin";
 import { formatBRL, formatNumber } from "@/lib/format";
 
@@ -51,6 +52,9 @@ export default function AdminFinancePage() {
   return (
     <div>
       <PageHeader title="Financeiro" description="Receita real (sem pagamentos de teste), assinaturas, custos de API, margem e movimentação de créditos." />
+      <div className="mb-8">
+        <BillingMonitorSection />
+      </div>
       <AdminQueryState isLoading={q.isLoading} error={q.error} />
       {f && (
         <div className="space-y-8">
