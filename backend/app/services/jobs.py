@@ -9,6 +9,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from celery.exceptions import SoftTimeLimitExceeded
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -223,9 +224,24 @@ def discard_outputs(db: Session, job: GenerationJob) -> int:
     return len(assets)
 
 
-def fail_job(db: Session, job: GenerationJob, *, code: str, message: str, technical: bool) -> None:
-    """Marca falha. Técnica => reembolso 100% (idempotente). Usuário => sem reembolso."""
-    job.status = "failed"
+def transition(db: Session, job: GenerationJob, frm: tuple[str, ...], to: str) -> bool:
+    """Máquina de estados: muda o status SÓ se o atual (no banco) estiver em `frm`, de forma atômica.
+    Duas partes concorrentes (worker x reaper) nunca concluem o mesmo job: a segunda recebe False."""
+    db.flush()
+    n = db.execute(update(GenerationJob).where(GenerationJob.id == job.id, GenerationJob.status.in_(frm))
+                   .values(status=to).execution_options(synchronize_session=False)).rowcount
+    if n:
+        job.status = to
+    return bool(n)
+
+
+def fail_job(db: Session, job: GenerationJob, *, code: str, message: str, technical: bool,
+             expected: tuple[str, ...] = ("running",)) -> bool:
+    """Marca falha. Técnica => reembolso 100% (idempotente). Usuário => sem reembolso.
+    Só a partir de `expected` (padrão: running): um job já concluído ou já falhado nunca muda de estado."""
+    if not transition(db, job, expected, "failed"):
+        log.info("Job %s já estava encerrado (%s): falha '%s' ignorada", job.id, job.status, code)
+        return False
     job.finished_at = utcnow()
     job.error_code = code
     job.error_message = message[:2000]
@@ -264,6 +280,84 @@ def fail_job(db: Session, job: GenerationJob, *, code: str, message: str, techni
             credit_alerts.safe_check(db, job.user_id)
         notify(db, job.user_id, "job_failed", f"{label} não concluído", message[:300],
                _job_link(job), dedupe_key=f"job_failed:{job.id}")
+    return True
+
+
+# ---------- heartbeat do job em execução (worker vivo) — detecta queda do worker sem esperar 6 h
+JOB_HEARTBEAT_SECONDS = 60
+JOB_HEARTBEAT_TTL = 300
+JOB_ORPHAN_GRACE = timedelta(minutes=10)  # sem heartbeat depois disso = worker que executava o job morreu
+JOB_SOFT_TIME_LIMIT = 6 * 3600 - 15 * 60  # o próprio job encerra (falha técnica com reembolso) antes do reaper de 6 h
+JOB_TIME_LIMIT = 6 * 3600
+
+
+def _hb_key(jid) -> str:
+    return f"job:hb:{jid}"
+
+
+def _redis():
+    import redis
+
+    return redis.Redis.from_url(get_settings().REDIS_URL, socket_connect_timeout=2, socket_timeout=5)
+
+
+def _heartbeats_enabled() -> bool:
+    return not get_settings().CELERY_TASK_ALWAYS_EAGER  # modo imediato (dev/testes): o job roda dentro da API
+
+
+def _start_heartbeat(jid):
+    """Grava o heartbeat agora e a cada minuto enquanto o job roda. Falha do Redis só vai para o log."""
+    import threading
+
+    if not _heartbeats_enabled():
+        return None
+    stop = threading.Event()
+
+    def beat():
+        try:
+            _redis().set(_hb_key(jid), utcnow().isoformat(), ex=JOB_HEARTBEAT_TTL)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Heartbeat do job %s não gravado: %s", jid, type(e).__name__)
+
+    beat()
+
+    def loop():
+        while not stop.wait(JOB_HEARTBEAT_SECONDS):
+            beat()
+
+    threading.Thread(target=loop, name=f"job-heartbeat:{jid}", daemon=True).start()
+    return stop
+
+
+def _stop_heartbeat(jid, stop) -> None:
+    if stop is None:
+        return
+    stop.set()
+    try:
+        _redis().delete(_hb_key(jid))
+    except Exception:  # noqa: BLE001 - expira sozinho (TTL)
+        pass
+
+
+def worker_alive(jid) -> bool | None:
+    """True/False: há (ou não) worker executando o job. None: não dá para saber (sem heartbeat ou Redis fora)."""
+    if not _heartbeats_enabled():
+        return None
+    try:
+        return bool(_redis().exists(_hb_key(jid)))
+    except Exception:  # noqa: BLE001 - na dúvida, nunca derruba um job que pode estar vivo
+        return None
+
+
+def fail_if_orphaned(db: Session, job: GenerationJob) -> bool:
+    """Job 'running' cujo worker morreu (sem heartbeat após a carência): falha técnica com reembolso integral."""
+    if job.status != "running" or not job.started_at or _aware(job.started_at) > utcnow() - JOB_ORPHAN_GRACE:
+        return False
+    if worker_alive(job.id) is not False:
+        return False
+    add_log(job, "worker_lost", "O worker que processava o job parou (reinício ou queda)", level="error")
+    return fail_job(db, job, code="worker_lost", message="O processamento foi interrompido por uma falha no servidor",
+                    technical=True)
 
 
 def run_job(job_id: str) -> None:
@@ -277,19 +371,37 @@ def run_job(job_id: str) -> None:
         ).rowcount
         db.commit()
         if not claimed:
-            return  # já executado / em execução: nunca roda (nem cobra) duas vezes
+            # já executado / em execução: nunca roda (nem cobra) duas vezes. Reentrega após queda do worker:
+            # se ninguém mais executa o job (sem heartbeat), ele falha agora com reembolso, sem esperar o reaper.
+            job = db.get(GenerationJob, jid)
+            if job is not None and fail_if_orphaned(db, job):
+                db.commit()
+            return
         job = db.get(GenerationJob, jid)
         handler = _handlers()[job.type]
+        hb = _start_heartbeat(jid)
         try:
             handler(db, job)
             db.refresh(job)
+            if not transition(db, job, ("running",), "succeeded"):
+                # E4: o job foi encerrado enquanto rodava (tempo máximo / worker dado como perdido) e já foi
+                # reembolsado: o resultado que chegou depois é descartado, nunca entregue sem cobrança.
+                db.rollback()
+                job = db.get(GenerationJob, jid)
+                try:
+                    with db.begin_nested():
+                        discard_outputs(db, job)
+                except Exception:  # noqa: BLE001
+                    log.exception("Falha ao descartar o resultado tardio do job %s", job.id)
+                add_log(job, "late_result", "Resultado chegou depois do encerramento do job e foi descartado", level="warning")
+                db.commit()
+                return
             final = (job.result or {}).get("final_credits")
             final = int(final) if isinstance(final, (int, float)) and final >= 0 else None
             credits.capture(db, job_id=job.id, final_amount=final)
             if final is not None and final < job.cost_credits:
                 add_log(job, "settle", f"Consumo final {final} de {job.cost_credits} reservados; {job.cost_credits - final} devolvidos")
                 job.cost_credits = final
-            job.status = "succeeded"
             job.progress = 100
             job.stage = "done"
             job.finished_at = utcnow()
@@ -307,17 +419,31 @@ def run_job(job_id: str) -> None:
             add_log(job, job.stage, e.message, level="error")
             fail_job(db, job, code=e.code, message=e.message, technical=True)
             db.commit()
-        except (UserInputError, DomainError) as e:
+        except UserInputError as e:  # causada pela entrada do usuário: sem reembolso
             db.rollback()
             job = db.get(GenerationJob, jid)
             add_log(job, job.stage, e.message, level="error")
             fail_job(db, job, code=e.code, message=e.message, technical=False)
+            db.commit()
+        except DomainError as e:
+            # E5: no meio do job, conflito/registro ausente/serviço externo fora (Conflict, NotFound, saldo...) não é
+            # culpa do usuário — a entrada já foi validada ao criar o job: falha técnica com reembolso integral.
+            db.rollback()
+            job = db.get(GenerationJob, jid)
+            add_log(job, job.stage, e.message, level="error")
+            fail_job(db, job, code=e.code, message=e.message, technical=True)
             db.commit()
         except TechnicalError as e:
             db.rollback()
             job = db.get(GenerationJob, jid)
             add_log(job, e.stage or job.stage, e.message, level="error", provider=e.provider)
             fail_job(db, job, code=e.code, message=e.message, technical=True)
+            db.commit()
+        except SoftTimeLimitExceeded:  # tempo máximo do job: falha técnica com reembolso
+            db.rollback()
+            job = db.get(GenerationJob, jid)
+            add_log(job, job.stage, "Job excedeu o tempo máximo", level="error")
+            fail_job(db, job, code="timeout", message="Tempo máximo de processamento excedido", technical=True)
             db.commit()
         except Exception as e:  # erro inesperado do sistema = falha técnica
             log.exception("job %s falhou", job_id)
@@ -326,6 +452,8 @@ def run_job(job_id: str) -> None:
             add_log(job, job.stage, f"Erro interno: {type(e).__name__}", level="error", trace=traceback.format_exc()[-1500:])
             fail_job(db, job, code="internal_error", message="Erro interno no processamento", technical=True)
             db.commit()
+        finally:
+            _stop_heartbeat(jid, hb)
     finally:
         db.close()
         _batch_hook(job_id)
@@ -357,20 +485,21 @@ def reap_stale_jobs(max_hours: int = 6) -> int:
         for job in db.scalars(select(GenerationJob).where(GenerationJob.status == "queued",
                                                           GenerationJob.created_at < now - timedelta(minutes=QUEUED_REENQUEUE_MINUTES))):
             if _aware(job.created_at) < give_up:
-                # só se ainda estiver na fila: um worker pode ter acabado de assumir o job
-                if not db.execute(update(GenerationJob).where(GenerationJob.id == job.id, GenerationJob.status == "queued")
-                                  .values(status="failed").execution_options(synchronize_session=False)).rowcount:
-                    continue
-                add_log(job, "timeout", "Job não foi executado a tempo", level="error")
-                fail_job(db, job, code="queue_timeout", message="O processamento não pôde ser iniciado", technical=True)
-                n += 1
+                # só se ainda estiver na fila (transição atômica): um worker pode ter acabado de assumir o job
+                if fail_job(db, job, code="queue_timeout", message="O processamento não pôde ser iniciado", technical=True,
+                            expected=("queued",)):
+                    add_log(job, "timeout", "Job não foi executado a tempo", level="error")
+                    n += 1
             else:
                 requeue.append(job.id)
         limit = now - timedelta(hours=max_hours)
-        for job in db.scalars(select(GenerationJob).where(GenerationJob.status == "running", GenerationJob.started_at < limit)):
-            add_log(job, "timeout", "Job excedeu o tempo máximo", level="error")
-            fail_job(db, job, code="timeout", message="Tempo máximo de processamento excedido", technical=True)
-            n += 1
+        for job in list(db.scalars(select(GenerationJob).where(GenerationJob.status == "running"))):
+            if _aware(job.started_at) and _aware(job.started_at) < _aware(limit):
+                if fail_job(db, job, code="timeout", message="Tempo máximo de processamento excedido", technical=True):
+                    add_log(job, "timeout", "Job excedeu o tempo máximo", level="error")
+                    n += 1
+            elif fail_if_orphaned(db, job):  # worker morreu e a tarefa não foi reentregue
+                n += 1
         db.commit()
     finally:
         db.close()

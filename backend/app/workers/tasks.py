@@ -2,7 +2,7 @@ from app.services import jobs, maintenance
 from app.workers.celery_app import celery_app
 
 
-@celery_app.task(name="jobs.run", max_retries=0)
+@celery_app.task(name="jobs.run", max_retries=0, soft_time_limit=jobs.JOB_SOFT_TIME_LIMIT, time_limit=jobs.JOB_TIME_LIMIT)
 def run_job_task(job_id: str) -> None:
     # run_job é idempotente (claim condicional queued→running): reentregas não reexecutam nem cobram de novo.
     jobs.run_job(job_id)
