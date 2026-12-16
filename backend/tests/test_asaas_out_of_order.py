@@ -222,3 +222,49 @@ def test_upgrade_then_webhook_of_previous_charge_keeps_new_plan(client, asaas):
     s = _sub(u)
     assert s.plan_id == "pro" and s.amount_cents == 5990 and s.status == "active" and _end(u) == _m(cur, 1)
     assert _balance(client, h) == bal and _grants(c1) == 1 and _notes(u, "subscription_past_due") == 0
+
+
+# ---------- FASE 1A: M10 (downgrade agendado com cobrança vencida em aberto)
+
+def _past_due_pro(client, asaas):
+    u, h, sid, c1 = _start(client, asaas, plan="pro")
+    _pay(client, asaas, c1)
+    c2 = _charge(asaas, sid, D2, status="OVERDUE")
+    _wh(client, "PAYMENT_OVERDUE", c2)
+    assert _sub(u).status == "past_due" and _balance(client, h) == 300
+    r = client.post(f"{API}/subscriptions/change-plan", json={"plan_id": "creator"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert _sub(u).pending_plan_id == "creator"
+    return u, h, sid, c2
+
+
+def test_overdue_charge_paid_at_downgraded_price_applies_new_plan_once(client, asaas):
+    u, h, sid, c2 = _past_due_pro(client, asaas)
+    asaas.payments[c2]["value"] = 29.9  # o gateway atualizou a cobrança em aberto para o valor do novo plano
+    _pay(client, asaas, c2)
+    _pay(client, asaas, c2, "CONFIRMED")
+    s = _sub(u)
+    assert s.plan_id == "creator" and s.pending_plan_id is None and s.amount_cents == 2990 and s.status == "active"
+    assert _balance(client, h) == 300 + 120 and _grants(c2) == 1 and _end(u) == D3
+    with SessionLocal() as db:
+        p = db.scalar(select(Payment).where(Payment.provider_payment_id == c2))
+        assert p.status == "approved" and p.amount_cents == 2990 and p.credits == 120
+        assert not any(e["kind"] == "amount_mismatch" for e in p.events)
+
+
+def test_overdue_charge_paid_at_old_price_keeps_downgrade_for_next_cycle(client, asaas):
+    u, h, sid, c2 = _past_due_pro(client, asaas)
+    _pay(client, asaas, c2)  # o gateway manteve o valor antigo
+    s = _sub(u)
+    assert s.plan_id == "pro" and s.pending_plan_id == "creator" and _balance(client, h) == 600 and _grants(c2) == 1
+
+
+def test_overdue_charge_paid_at_unexpected_price_goes_to_review(client, asaas):
+    u, h, sid, c2 = _past_due_pro(client, asaas)
+    asaas.payments[c2]["value"] = 40.0
+    _pay(client, asaas, c2)
+    s = _sub(u)
+    assert s.plan_id == "pro" and s.pending_plan_id == "creator" and _balance(client, h) == 300
+    with SessionLocal() as db:
+        p = db.scalar(select(Payment).where(Payment.provider_payment_id == c2))
+        assert p.status == "rejected" and any(e["kind"] == "amount_mismatch" for e in p.events)

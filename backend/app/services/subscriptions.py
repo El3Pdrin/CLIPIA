@@ -417,6 +417,8 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
                 db.flush()
         except IntegrityError:
             p = db.scalar(select(Payment).where(Payment.user_id == sub.user_id, Payment.idempotency_key == key))
+    elif p.status in ("pending", "rejected") and info.get("status") == "approved":
+        _reprice_for_pending_plan(db, sub, p, info.get("transaction_amount"), due)
     months = 12 if p.billing_cycle == "annual" else 1
     deleted = bool(info.get("deleted"))
     superseded = _charge_superseded(db, sub, p, months)
@@ -454,6 +456,34 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
               data={"payment_id": str(p.id), "source": source})
     db.commit()
     return p
+
+
+def _reprice_for_pending_plan(db: Session, sub: Subscription, p: Payment, amount, due: date | None) -> bool:
+    """M10: cobrança registrada ANTES de um downgrade agendado e paga já com o valor do novo plano (o gateway pode
+    atualizar cobranças em aberto ao trocar o valor da assinatura). Se ela é a primeira do ciclo em que o downgrade
+    vale (mesma regra de _apply_pending_plan) e o valor pago é exatamente o do novo plano, o plano é aplicado e o
+    pagamento passa a ter o valor e os créditos do novo plano. Qualquer outro valor segue como divergência (revisão)."""
+    if not sub.pending_plan_id or amount is None or round(float(amount) * 100) == p.amount_cents:
+        return False
+    try:
+        target = pricing.get_plan(sub.pending_plan_id, include_inactive=True)
+        new_amount = pricing.plan_charge(target, sub.billing_cycle)
+    except pricing.PricingError:
+        return False
+    if round(float(amount) * 100) != new_amount or p.billing_cycle != sub.billing_cycle:
+        return False
+    previous = (p.package_id, p.amount_cents, p.credits)
+    _apply_pending_plan(sub, amount, due)
+    if sub.pending_plan_id:  # vencimento anterior ao ciclo do downgrade: não é a cobrança do novo plano
+        return False
+    p.package_id, p.amount_cents = sub.plan_id, sub.amount_cents
+    p.credits = sub.monthly_credits * (12 if p.billing_cycle == "annual" else 1)
+    payments._event(p, "repriced", reason="downgrade", previous_plan=previous[0], previous_amount_cents=previous[1],
+                    previous_credits=previous[2], amount_cents=p.amount_cents, credits=p.credits)
+    audit(db, actor_id=None, action="payment.repriced_downgrade", target_type="payment", target_id=p.id,
+          data={"previous_plan": previous[0], "previous_amount_cents": previous[1], "plan": p.package_id,
+                "amount_cents": p.amount_cents})
+    return True
 
 
 def _charge_superseded(db: Session, sub: Subscription, p: Payment, months: int) -> bool:
@@ -951,6 +981,12 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             db.rollback()
             out["errors"] += 1
             log.warning("Reconciliação da assinatura %s adiada: %s", sid, e.message)
+        except Exception as e:  # noqa: BLE001 — P12: erro inesperado numa assinatura não derruba a rodada
+            db.rollback()
+            if payments.reconcile_fatal(e):
+                raise
+            out["errors"] += 1
+            log.error("Reconciliação da assinatura %s falhou: %s", sid, payments.safe_error(e))
 
     due = list(db.scalars(select(Subscription.id).where(*due_conds()).order_by(Subscription.updated_at).limit(limit)))
     db.rollback()
@@ -989,6 +1025,12 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             db.rollback()
             out["errors"] += 1
             log.warning("Reconciliação das cobranças da assinatura %s adiada: %s", sid, e.message)
+        except Exception as e:  # noqa: BLE001 — P12: erro inesperado numa assinatura não derruba a rodada
+            db.rollback()
+            if payments.reconcile_fatal(e):
+                raise
+            out["errors"] += 1
+            log.error("Reconciliação das cobranças da assinatura %s falhou: %s", sid, payments.safe_error(e))
 
     # 3) assinaturas órfãs: criadas no gateway numa tentativa incerta mas não registradas (busca atrasada, resposta perdida)
     window = utcnow() - ORPHAN_WINDOW
@@ -1010,6 +1052,12 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             db.rollback()
             out["errors"] += 1
             log.warning("Varredura de assinaturas órfãs de %s adiada: %s", sid, e.message)
+        except Exception as e:  # noqa: BLE001 — P12: erro inesperado numa assinatura não derruba a rodada
+            db.rollback()
+            if payments.reconcile_fatal(e):
+                raise
+            out["errors"] += 1
+            log.error("Varredura de assinaturas órfãs de %s falhou: %s", sid, payments.safe_error(e))
     return out
 
 

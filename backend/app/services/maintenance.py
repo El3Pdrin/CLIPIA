@@ -68,9 +68,20 @@ def payments_reconcile_tick(deadline: float | None = None) -> dict:
     """Consulta o gateway para pagamentos/assinaturas cujo webhook ou resposta de criação se perdeu (nunca cria cobrança)."""
     from app.services import payments, subscriptions
 
+    out: dict = {}
     with SessionLocal() as db:
-        out = {"payments": payments.reconcile(db, deadline=deadline),
-               "subscriptions": subscriptions.reconcile(db, deadline=deadline)}
+        # P12: uma etapa que falha por inteiro não impede a outra; a rodada é registrada como falha (billing_monitor)
+        for name, run in (("payments", payments.reconcile), ("subscriptions", subscriptions.reconcile)):
+            try:
+                out[name] = run(db, deadline=deadline)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                from celery.exceptions import SoftTimeLimitExceeded
+
+                if isinstance(e, SoftTimeLimitExceeded):
+                    raise
+                log.error("Reconciliação (%s) falhou: %s", name, payments.safe_error(e))
+                out[name] = {"checked": 0, "errors": 1, "failed": True, "error": payments.safe_error(e)}
     if any(v for k, v in out["payments"].items() if k in ("recovered", "updated")) or out["subscriptions"].get("charges_applied"):
         log.info("Reconciliação de pagamentos: %s", out)
     return out

@@ -103,6 +103,10 @@ def run_finished(run_id: str, started: float, out: dict | None = None, error: Ba
             status, reason = "interrupted", "Interrompida: " + (_reason(error) if error else "tempo limite")
         elif error is not None:
             status, reason, errors = "failed", _reason(error), errors + 1
+        elif failed := [k for k, v in (out or {}).items() if isinstance(v, dict) and v.get("failed")]:
+            # P12: uma etapa inteira falhou (a outra rodou): nunca conta como sucesso nem como parcial
+            status = "failed"
+            reason = redact("Etapa com falha: " + "; ".join(f"{k}: {(out[k].get('error') or 'erro')}" for k in failed))
         elif errors:
             status, reason = "partial", f"{errors} registro(s) com erro; os demais foram processados (ver logs)"
         elif stopped:

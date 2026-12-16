@@ -459,3 +459,94 @@ def test_unconfirmed_cancel_retries_then_goes_to_review_and_never_touches_regist
     assert sum(r.get("orphans_review", 0) for r in results) >= 1
     assert not [c for c in asaas.calls if c[0] == "DELETE" and c[1].endswith(s2)]
     assert any(e["kind"] == "needs_review" and s1 in e["ids"] for e in _sub_of(u.id).events)
+
+
+# ---------- FASE 1A: P16 (cobrança recuperada segue na reconciliação) e P12 (erro inesperado não derruba a rodada)
+
+def test_recovered_charge_paid_later_with_lost_webhook_is_credited_once(client, asaas):
+    u, h = make_user(subscriber=True)
+    asaas.lose.add("/payments")
+    asaas.list_down = True  # resposta perdida e busca fora do ar: o pagamento fica rejected (criação incerta)
+    client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF},
+                headers={**h, "Idempotency-Key": "p16"})
+    asaas.list_down = False
+    pay_id = next(iter(asaas.payments))
+    _age(Payment, user_id=u.id, idempotency_key="p16")
+    assert _reconcile()["payments"]["recovered"] == 1  # cobrança ainda PENDING no Asaas
+    with SessionLocal() as db:
+        p = db.query(Payment).filter_by(user_id=u.id, idempotency_key="p16").one()
+        assert p.status == "pending" and p.provider_payment_id == pay_id
+        assert any(e["kind"] == "reopened" for e in p.events)
+    assert _balance(client, h) == 0
+    asaas.payments[pay_id]["status"] = "RECEIVED"  # pago depois; o webhook se perdeu
+    _age(Payment, user_id=u.id, idempotency_key="p16")
+    _reconcile()
+    _age(Payment, user_id=u.id, idempotency_key="p16")
+    _reconcile()
+    _wh(client, "PAYMENT_RECEIVED", pay_id)  # webhook atrasado: idempotente
+    assert _balance(client, h) == 100 and _posts(asaas, "/payments") == 1
+
+
+def test_recovered_charge_already_overdue_stays_rejected_without_credits(client, asaas):
+    u, h = make_user(subscriber=True)
+    asaas.lose.add("/payments")
+    asaas.list_down = True
+    client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF},
+                headers={**h, "Idempotency-Key": "p16b"})
+    asaas.list_down = False
+    pay_id = next(iter(asaas.payments))
+    asaas.payments[pay_id]["status"] = "OVERDUE"
+    _age(Payment, user_id=u.id, idempotency_key="p16b")
+    _reconcile()
+    with SessionLocal() as db:
+        p = db.query(Payment).filter_by(user_id=u.id, idempotency_key="p16b").one()
+        assert p.status == "rejected" and p.provider_payment_id == pay_id
+    assert _balance(client, h) == 0
+
+
+def test_unexpected_error_in_one_payment_does_not_stop_the_round(client, asaas, monkeypatch):
+    from app.services import payments
+
+    u, h = make_user(subscriber=True)
+    ids = []
+    for key in ("p12a", "p12b"):
+        r = client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF},
+                        headers={**h, "Idempotency-Key": key}).json()
+        ids.append(r["id"])
+        _age(Payment, id=uuid.UUID(r["id"]))
+    for k, v in asaas.payments.items():
+        if v.get("externalReference") == ids[1]:
+            v["status"] = "CONFIRMED"
+    original = payments.refresh_from_provider
+
+    def flaky(db, p, source="poll"):
+        if str(p.id) == ids[0]:
+            raise RuntimeError("erro inesperado com access_token=$aact_hmlg_SEGREDO")
+        return original(db, p, source)
+
+    monkeypatch.setattr(payments, "refresh_from_provider", flaky)
+    out = _reconcile()
+    assert out["payments"]["errors"] == 1 and out["payments"]["updated"] == 1 and "subscriptions" in out
+    assert _balance(client, h) == 100  # o segundo pagamento foi aplicado apesar do erro no primeiro
+
+
+def test_failed_stage_does_not_skip_the_other_and_run_is_failed(client, asaas, monkeypatch):
+    import time
+
+    from app.models import BillingRun
+    from app.services import billing_monitor, payments, subscriptions
+
+    def boom(db, **_):
+        raise RuntimeError("falha com token=abc123")
+
+    calls = []
+    monkeypatch.setattr(payments, "reconcile", boom)
+    monkeypatch.setattr(subscriptions, "reconcile", lambda db, **_: calls.append(1) or {"checked": 2, "errors": 0})
+    out = _reconcile()
+    assert calls and out["payments"]["failed"] and out["subscriptions"]["checked"] == 2
+    assert "abc123" not in out["payments"]["error"]
+    billing_monitor.run_started("p12-stage")
+    billing_monitor.run_finished("p12-stage", time.monotonic(), out=out)
+    with SessionLocal() as db:
+        run = db.get(BillingRun, "p12-stage")
+        assert run.status == "failed" and "payments" in run.reason and "abc123" not in run.reason

@@ -390,6 +390,21 @@ def _reconcilable(provider_name: str, now: datetime):
                     and_(Payment.status == "rejected", Payment.provider_payment_id.is_(None), Payment.method != "subscription")))
 
 
+def reconcile_fatal(e: BaseException) -> bool:
+    """Erros que encerram a rodada em vez de seguir registro a registro: tempo-limite da task e banco indisponível."""
+    from celery.exceptions import SoftTimeLimitExceeded
+    from sqlalchemy.exc import InterfaceError, OperationalError
+
+    return isinstance(e, (SoftTimeLimitExceeded, OperationalError, InterfaceError))
+
+
+def safe_error(e: BaseException) -> str:
+    """Descrição do erro para log, sem segredos (chaves, tokens, senhas em URLs)."""
+    from app.services.billing_monitor import redact
+
+    return redact(f"{type(e).__name__}: {e}")
+
+
 def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> dict:
     """Reconciliação periódica (webhook ou resposta de criação perdidos): SÓ consulta o provedor, nunca cria cobrança.
     Cada pagamento é processado com trava de linha e dados recarregados do banco (registros ocupados são pulados), e as
@@ -422,6 +437,11 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                     db.commit()
                     continue
                 store_checkout(p, found, provider.name, "recovered")
+                if p.status == "rejected":
+                    # P16: a cobrança existe e pode ser paga; volta a pending para seguir na reconciliação
+                    # (rejected com id do gateway sai da fila e um pagamento posterior com webhook perdido nunca creditaria)
+                    p.status = "pending"
+                    _event(p, "reopened", source="reconcile")
                 db.flush()  # apply_provider_payment recarrega a linha do banco: grava antes o que foi recuperado
                 out["recovered"] += 1
                 apply_provider_payment(db, provider.get_payment(p.provider_payment_id), "reconcile")
@@ -432,6 +452,13 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             db.rollback()
             out["errors"] += 1
             log.warning("Reconciliação do pagamento %s adiada: %s", pid, e.message)
+            continue
+        except Exception as e:  # noqa: BLE001 — P12: um registro com erro inesperado não derruba a rodada
+            db.rollback()
+            if reconcile_fatal(e):
+                raise
+            out["errors"] += 1
+            log.error("Reconciliação do pagamento %s falhou: %s", pid, safe_error(e))
             continue
         out["updated"] += p.status != before
     stuck = db.scalar(select(func.count()).select_from(WebhookEvent).where(
