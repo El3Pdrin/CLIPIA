@@ -143,3 +143,16 @@ class PaymentProvider(Provider):
     def list_subscription_charges(self, provider_subscription_id: str) -> list[dict]:
         """Cobranças da assinatura no formato de get_subscription_charge."""
         return []
+
+    # Complementos buscados DEPOIS da criação (o id externo já está gravado): falha não desfaz nada.
+    def checkout_extras(self, provider_payment_id: str, billing_type: str | None) -> dict:
+        """{pix_qr_code, pix_qr_code_base64} quando o gateway entrega o QR Code em consulta separada."""
+        return {}
+
+    def subscription_invoice(self, provider_subscription_id: str) -> str | None:
+        """Link de pagamento da primeira cobrança da assinatura, quando consultado em separado."""
+        return None
+
+    def list_active_subscriptions_by_reference(self, reference: str) -> list[dict]:
+        """[{id, date_created, amount, cycle}] das assinaturas ativas com esta referência (varredura de órfãs)."""
+        return []

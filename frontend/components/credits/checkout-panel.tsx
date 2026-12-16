@@ -82,7 +82,18 @@ function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => vo
                 )}
               </div>
               <div className="flex flex-col gap-3">
-                <p className="text-sm text-fg-muted">Escaneie o QR Code no app do seu banco ou use o Pix copia e cola:</p>
+                {payment.pix_qr_code ? (
+                  <p className="text-sm text-fg-muted">Escaneie o QR Code no app do seu banco ou use o Pix copia e cola:</p>
+                ) : (
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm text-fg-muted">
+                    <Loader2 className="size-4 animate-spin" /> Sua cobrança foi criada e o QR Code está sendo gerado.
+                    {payment.checkout_url && (
+                      <a href={payment.checkout_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-violet-300 underline">
+                        Pagar pela página segura <ExternalLink className="size-3.5" />
+                      </a>
+                    )}
+                  </p>
+                )}
                 <textarea
                   readOnly
                   aria-label="Pix copia e cola"

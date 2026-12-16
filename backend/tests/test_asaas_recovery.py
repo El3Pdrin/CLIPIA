@@ -309,3 +309,153 @@ def test_reconcile_task_runs_one_round_at_a_time(monkeypatch):
     store.clear()
     assert tasks.payments_reconcile_task.run() == {"ok": 1} and calls and calls[0] is not None
     assert tasks.RECONCILE_LOCK not in store  # trava liberada ao terminar
+
+
+# ---------- P7: id externo gravado antes das consultas complementares
+
+def test_pix_qr_failure_after_charge_created_keeps_charge_and_refetches_later(client, asaas):
+    u, h = make_user(subscriber=True)
+    asaas.qr_down = True
+    hk = {**h, "Idempotency-Key": "qr1"}
+    r = client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix", "cpf_cnpj": CPF}, headers=hk)
+    assert r.status_code == 201 and r.json()["status"] == "pending" and not r.json()["pix_qr_code"], r.text
+    with SessionLocal() as db:
+        p = db.query(Payment).filter_by(user_id=u.id, idempotency_key="qr1").one()
+        assert p.provider_payment_id in asaas.payments and p.events[-1]["kind"] == "extras_failed"
+    # nova tentativa com a mesma chave: mesma cobrança, nenhum POST novo
+    client.post(f"{API}/payments/checkout", json={"package_id": "pequeno", "method": "pix"}, headers=hk)
+    assert _posts(asaas, "/payments") == 1
+    asaas.qr_down = False
+    got = client.get(f"{API}/payments/{r.json()['id']}", headers=h).json()  # a tela consulta: o QR Code chega
+    assert got["pix_qr_code"] == "00020126-PIX" and got["status"] == "pending"
+    assert _posts(asaas, "/payments") == 1
+
+
+def test_invoice_failure_after_subscription_created_never_recreates_it(client, asaas):
+    u, h = make_user()
+    asaas.invoice_down = True
+    body = {"plan_id": "creator", "billing_cycle": "monthly", "method": "pix", "cpf_cnpj": CPF}
+    r = client.post(f"{API}/subscriptions", json=body, headers=h)
+    assert r.status_code in (200, 201) and r.json()["subscription"]["status"] == "pending", r.text
+    sid = next(iter(asaas.subs))
+    assert _sub_of(u.id).provider_subscription_id == sid
+    r = client.post(f"{API}/subscriptions", json=body, headers=h)  # usuário clica de novo
+    assert r.status_code in (200, 201)
+    assert _posts(asaas, "/subscriptions") == 1 and not [c for c in asaas.calls if c[0] == "DELETE"]
+    asaas.invoice_down = False
+    s = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
+    assert s["checkout_url"] and _sub_of(u.id).provider_subscription_id == sid
+
+
+def test_upgrade_qr_failure_keeps_single_charge_and_refetches(client, asaas):
+    u, h = make_user()
+    client.post(f"{API}/subscriptions", json={"plan_id": "creator", "billing_cycle": "monthly", "method": "pix", "cpf_cnpj": CPF},
+                headers=h)
+    sid = next(iter(asaas.subs))
+    first = next(k for k, v in asaas.payments.items() if v.get("subscription") == sid)
+    asaas.payments[first]["status"] = "RECEIVED"
+    _wh(client, "PAYMENT_RECEIVED", first)
+    asaas.qr_down = True
+    r = client.post(f"{API}/subscriptions/upgrade", json={"plan_id": "pro", "method": "pix"}, headers=h)
+    assert r.status_code == 201, r.text
+    up = r.json()["subscription"]["pending_upgrade"]
+    assert up and up["payment_id"] and not up["pix_qr_code"]
+    asaas.qr_down = False
+    up = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]["pending_upgrade"]
+    assert up["pix_qr_code"] == "00020126-PIX"
+    assert _posts(asaas, "/payments") == 1
+
+
+# ---------- P8: assinaturas órfãs
+
+def _age_sub_events(user_id, hours=2):
+    """Simula o tempo passando: eventos e updated_at da assinatura ficam `hours` mais antigos."""
+    from datetime import datetime
+
+    with SessionLocal() as db:
+        sub = db.query(Subscription).filter_by(user_id=user_id).one()
+        sub.events = [{**e, "ts": (datetime.fromisoformat(e["ts"]) - timedelta(hours=hours)).isoformat()} if e.get("ts") else e
+                      for e in sub.events]
+        sub.updated_at = utcnow() - timedelta(hours=hours)
+        db.commit()
+
+
+def test_orphan_hidden_from_search_is_canceled_with_confirmation(client, asaas):
+    from app.models import AdminAuditLog
+
+    u, h = make_user()
+    asaas.list_down = True  # a busca logo após a falha não responde
+    asaas.lose.add("/subscriptions")
+    body = {"plan_id": "creator", "billing_cycle": "monthly", "method": "pix", "cpf_cnpj": CPF}
+    assert client.post(f"{API}/subscriptions", json=body, headers=h).status_code >= 500
+    s1 = next(iter(asaas.subs))
+    asaas.list_down = False
+    asaas.unlisted.add(s1)  # atraso do gateway: S1 ainda não aparece
+    assert client.post(f"{API}/subscriptions", json=body, headers=h).status_code in (200, 201)
+    s2 = _sub_of(u.id).provider_subscription_id
+    assert s2 and s2 != s1
+    asaas.unlisted.discard(s1)
+    assert _reconcile()["subscriptions"].get("orphans_scanned", 0) == 0  # ainda assentando (30 min)
+    _age_sub_events(u.id)
+    out = _reconcile()["subscriptions"]
+    assert out["orphans_canceled"] == 1
+    assert asaas.subs[s1].get("deleted") and not asaas.subs[s2].get("deleted")
+    with SessionLocal() as db:
+        assert db.query(AdminAuditLog).filter_by(action="subscription.orphan_canceled").count() == 1
+    for _ in range(3):  # varreduras seguintes: nada mais é cancelado, e a varredura encerra
+        _age_sub_events(u.id)
+        _reconcile()
+    assert sum(1 for c in asaas.calls if c[0] == "DELETE") == 1
+
+
+def test_paid_orphan_goes_to_review_and_webhook_flags_it(client, asaas):
+    from app.models import AdminAuditLog
+
+    u, h = make_user()
+    asaas.list_down = True
+    asaas.lose.add("/subscriptions")
+    body = {"plan_id": "creator", "billing_cycle": "monthly", "method": "pix", "cpf_cnpj": CPF}
+    client.post(f"{API}/subscriptions", json=body, headers=h)
+    s1 = next(iter(asaas.subs))
+    asaas.list_down = False
+    asaas.unlisted.add(s1)
+    client.post(f"{API}/subscriptions", json=body, headers=h)
+    asaas.unlisted.discard(s1)
+    _age_sub_events(u.id)
+    # o cliente pagou a cobrança da órfã: o webhook chega como assinatura desconhecida e marca o registro
+    paid = next(k for k, v in asaas.payments.items() if v.get("subscription") == s1)
+    asaas.payments[paid]["status"] = "RECEIVED"
+    assert _wh(client, "PAYMENT_RECEIVED", paid).json()["status"] == "orphan_suspected"
+    _age_sub_events(u.id)
+    out = _reconcile()["subscriptions"]
+    assert out["orphans_canceled"] == 0 and out.get("orphans_review") == 1
+    assert not [c for c in asaas.calls if c[0] == "DELETE"]
+    with SessionLocal() as db:
+        assert db.query(AdminAuditLog).filter_by(action="subscription.orphan_review").count() == 1
+    _age_sub_events(u.id)
+    _reconcile()
+    with SessionLocal() as db:
+        assert db.query(AdminAuditLog).filter_by(action="subscription.orphan_review").count() == 1  # sem ruído
+
+
+def test_unconfirmed_cancel_retries_then_goes_to_review_and_never_touches_registered(client, asaas):
+    u, h = make_user()
+    asaas.list_down = True
+    asaas.lose.add("/subscriptions")
+    body = {"plan_id": "creator", "billing_cycle": "monthly", "method": "pix", "cpf_cnpj": CPF}
+    client.post(f"{API}/subscriptions", json=body, headers=h)
+    s1 = next(iter(asaas.subs))
+    asaas.list_down = False
+    asaas.unlisted.add(s1)
+    client.post(f"{API}/subscriptions", json=body, headers=h)
+    s2 = _sub_of(u.id).provider_subscription_id
+    asaas.unlisted.discard(s1)
+    asaas.sticky.add(s1)  # DELETE "dá certo" mas a assinatura segue ativa
+    results = []
+    for _ in range(5):
+        _age_sub_events(u.id)
+        results.append(_reconcile()["subscriptions"])
+    assert sum(r.get("cancel_unconfirmed", 0) for r in results) == 3
+    assert sum(r.get("orphans_review", 0) for r in results) >= 1
+    assert not [c for c in asaas.calls if c[0] == "DELETE" and c[1].endswith(s2)]
+    assert any(e["kind"] == "needs_review" and s1 in e["ids"] for e in _sub_of(u.id).events)

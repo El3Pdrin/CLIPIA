@@ -78,10 +78,37 @@ def is_active(db: Session, user: User) -> bool:
     return bool(sub and sub.status in ("active", "past_due"))
 
 
+def fill_invoice(db: Session, sub: Subscription, provider) -> bool:
+    """Link da fatura buscado DEPOIS de gravar o id da assinatura. Não faz commit. Falha não desfaz a assinatura:
+    a próxima consulta (tela de assinatura) tenta de novo."""
+    if sub.checkout_url or not sub.provider_subscription_id or sub.status != "pending" or sub.provider != provider.name:
+        return True
+    try:
+        sub.checkout_url = provider.subscription_invoice(sub.provider_subscription_id)
+    except Exception as exc:  # assinatura existe: nunca tratar como "não criada"
+        if (sub.events or [{}])[-1].get("kind") != "extras_failed":
+            _event(sub, "extras_failed", error=type(exc).__name__)
+        log.warning("Assinatura %s: fatura ainda indisponível (%s)", sub.id, type(exc).__name__)
+        return False
+    return True
+
+
+def _fill_pending_upgrade(db: Session, sub: Subscription, provider) -> None:
+    ch = _pending_change(db, sub)
+    p = db.get(Payment, ch.payment_id) if ch else None
+    if p and p.status == "pending" and not p.pix_qr_code and p.provider == provider.name:
+        payments.fill_extras(db, p, provider)
+
+
 def refresh(db: Session, sub: Subscription) -> Subscription:
-    """Consulta o provedor quando a assinatura ainda aguarda confirmação (retorno do checkout)."""
+    """Consulta o provedor quando a assinatura ainda aguarda confirmação (retorno do checkout) e completa
+    fatura/QR Code que não puderam ser buscados logo após a criação."""
+    provider = registry.get_payment()
+    if sub.provider == provider.name and not provider.is_mock:
+        fill_invoice(db, sub, provider)
+        _fill_pending_upgrade(db, sub, provider)
     if sub.status == "pending" and sub.provider_subscription_id and sub.provider != "mock":
-        return apply_provider_subscription(db, registry.get_payment().get_subscription(sub.provider_subscription_id), "poll") or sub
+        return apply_provider_subscription(db, provider.get_subscription(sub.provider_subscription_id), "poll") or sub
     return sub
 
 
@@ -125,12 +152,26 @@ def _matches(found: dict, sub: Subscription) -> bool:
         and PROVIDER_CYCLES.get(str(found.get("cycle") or "").upper(), sub.billing_cycle) == sub.billing_cycle
 
 
+def cancel_confirmed(provider, provider_subscription_id: str) -> bool:
+    """Cancela no provedor e CONFIRMA lendo a assinatura de volta (removida ou inativa). Falha → False (nova tentativa)."""
+    try:
+        provider.cancel_subscription(provider_subscription_id)
+        return provider.get_subscription(provider_subscription_id).get("status") == "cancelled"
+    except (ProviderError, ProviderNotConfigured) as e:
+        log.warning("Cancelamento da assinatura %s no gateway não confirmado: %s", provider_subscription_id, e.message)
+        return False
+
+
 def _drop_orphan(db: Session, sub: Subscription, provider, found: dict, reason: str) -> None:
-    """Cancela no provedor uma assinatura sem uso (checkout perdido/diferente). Falha propaga: nada novo é criado."""
-    provider.cancel_subscription(found["provider_subscription_id"])
-    _event(sub, "orphan_canceled", provider_subscription_id=found["provider_subscription_id"], reason=reason)
+    """Cancela no provedor uma assinatura sem uso (checkout perdido/diferente) e confirma o cancelamento.
+    Sem confirmação levanta erro: nada novo é criado enquanto a anterior puder seguir ativa."""
+    psid = found["provider_subscription_id"]
+    if not cancel_confirmed(provider, psid):
+        _event(sub, "cancel_unconfirmed", provider_subscription_id=psid, reason=reason)
+        raise ProviderError("Cancelamento da assinatura anterior ainda não confirmado pelo gateway", provider=provider.name)
+    _event(sub, "orphan_canceled", provider_subscription_id=psid, reason=reason)
     audit(db, actor_id=None, action="subscription.orphan_canceled", target_type="subscription", target_id=sub.id,
-          data={"provider_subscription_id": found["provider_subscription_id"], "reason": reason})
+          data={"provider_subscription_id": psid, "reason": reason})
 
 
 def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method: str = "card",
@@ -151,6 +192,11 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
         if sub.plan_id == plan["id"] and sub.billing_cycle == cycle and sub.provider == provider.name \
                 and (sub.checkout_url or provider.is_mock):
             return sub  # idempotente: mesmo plano, mesmo ciclo, mesmo checkout
+        if sub.plan_id == plan["id"] and sub.billing_cycle == cycle and sub.provider == provider.name \
+                and sub.provider_subscription_id:
+            fill_invoice(db, sub, provider)  # assinatura criada, só faltou a fatura: nunca recria
+            db.commit()
+            return sub
         if payments.provider_call_in_progress(sub.events):
             raise Conflict("Assinatura em criação. Aguarde alguns segundos e tente novamente.")
         if sub.provider_subscription_id:
@@ -168,6 +214,8 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
             if found and _matches(found, sub) and sub.plan_id == plan["id"] and sub.billing_cycle == cycle:
                 _store_created(sub, found)
                 _event(sub, "recovered", provider=provider.name)
+                db.commit()  # id externo gravado antes da consulta da fatura
+                fill_invoice(db, sub, provider)
                 db.commit()
                 return sub
             if found:
@@ -212,6 +260,8 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
         _event(sub, "recovered", provider=provider.name)
     _store_created(sub, data)
     _event(sub, "created", plan=plan["id"], cycle=cycle, provider=provider.name, method=method)
+    db.commit()  # id externo gravado ANTES da consulta da fatura: falha nela não perde a assinatura
+    fill_invoice(db, sub, provider)
     db.commit()
     return sub
 
@@ -623,7 +673,7 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
                                 schedule=t["schedule"], period_end=_aware(sub.current_period_end), payment_id=p.id,
                                 status="pending", events=[])
         db.add(ch)
-        payments._event(p, "creating", provider=provider.name)
+        payments._event(p, "creating", provider=provider.name, billing=payments.BILLING.get(method))
         db.commit()  # registro local ANTES da cobrança: o webhook sempre encontra o pagamento (externalReference)
     except IntegrityError:
         db.rollback()
@@ -641,8 +691,10 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
             raise
         data = None
     if data is not None:
-        payments.store_checkout(p, data, provider.name)
+        payments.store_checkout(p, data, provider.name, billing=payments.BILLING.get(method))
     _event(sub, "upgrade_requested", plan=target["id"], payment_id=str(p.id), amount_cents=t["amount_cents"])
+    db.commit()  # id externo gravado ANTES das consultas complementares (QR Code)
+    payments.fill_extras(db, p, provider)
     db.commit()
     return ch, p
 
@@ -890,4 +942,123 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             db.rollback()
             out["errors"] += 1
             log.warning("Reconciliação das cobranças da assinatura %s adiada: %s", sid, e.message)
+
+    # 3) assinaturas órfãs: criadas no gateway numa tentativa incerta mas não registradas (busca atrasada, resposta perdida)
+    window = utcnow() - ORPHAN_WINDOW
+    rows = db.execute(select(Subscription.id, Subscription.events).where(
+        Subscription.provider == provider.name, Subscription.provider_subscription_id.is_not(None),
+        Subscription.updated_at > window).order_by(Subscription.updated_at.desc())).all()
+    db.rollback()
+    for sid in [r.id for r in rows if _orphan_scan_due(r.events, utcnow())][:limit]:
+        if expired():
+            return out
+        try:
+            sub = _lock_sub(db, sid, Subscription.provider_subscription_id.is_not(None))
+            if sub is None or not _orphan_scan_due(sub.events, utcnow()):
+                db.rollback()
+                continue
+            _scan_orphans(db, sub, provider, out)
+            db.commit()
+        except (ProviderError, ProviderNotConfigured) as e:
+            db.rollback()
+            out["errors"] += 1
+            log.warning("Varredura de assinaturas órfãs de %s adiada: %s", sid, e.message)
     return out
+
+
+ORPHAN_TRIGGERS = ("create_failed", "recovered", "id_mismatch", "orphan_suspected", "cancel_unconfirmed")
+ORPHAN_WINDOW = timedelta(days=60)
+ORPHAN_SETTLE = timedelta(minutes=30)  # espera a criação assentar (e a busca do gateway alcançar) entre varreduras
+ORPHAN_CHECKS = 3                       # varreduras sem nada novo após o último sinal: encerra
+ORPHAN_CANCEL_ATTEMPTS = 3              # cancelamentos não confirmados da mesma assinatura → revisão manual
+
+
+def _ts(e: dict) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat(e["ts"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _orphan_scan_due(events: list | None, now: datetime) -> bool:
+    """Há sinal de possível órfã (criação incerta, recuperação, id divergente, cobrança de assinatura desconhecida)
+    nos últimos 60 dias, a última atividade tem mais de 30 min e ainda não houve 3 varreduras depois do sinal."""
+    evs = events or []
+    last = None
+    for i, e in enumerate(evs):
+        if e.get("kind") in ORPHAN_TRIGGERS and e.get("uncertain", True) and (_ts(e) or now) > now - ORPHAN_WINDOW:
+            last = i
+    if last is None:
+        return False
+    after = evs[last + 1:]
+    if sum(1 for e in after if e.get("kind") == "orphans_checked") >= ORPHAN_CHECKS:
+        return False
+    newest = max((_ts(e) for e in evs[last:] if _ts(e)), default=None)
+    return newest is None or newest < now - ORPHAN_SETTLE
+
+
+def _orphan_since(events: list | None, now: datetime) -> date | None:
+    """Início das tentativas de criação recentes (1 dia de folga para fuso): só órfãs criadas a partir daqui
+    podem ser canceladas automaticamente."""
+    starts = [_ts(e) for e in events or [] if e.get("kind") == "creating" and _ts(e) and _ts(e) > now - ORPHAN_WINDOW]
+    return (min(starts) - timedelta(days=1)).date() if starts else None
+
+
+def _review_orphan(db: Session, sub: Subscription, psid: str, reason: str, out: dict) -> None:
+    if not any(e.get("kind") == "needs_review" and psid in (e.get("ids") or []) for e in sub.events or []):
+        _event(sub, "needs_review", ids=[psid], reason=reason)
+        audit(db, actor_id=None, action="subscription.orphan_review", target_type="subscription", target_id=sub.id,
+              data={"provider_subscription_id": psid, "reason": reason,
+                    "action": "revisar: estornar/creditar ou cancelar manualmente"})
+        log.error("Assinatura %s: assinatura %s no gateway não registrada (%s) — revisão manual", sub.id, psid, reason)
+    out["orphans_review"] = out.get("orphans_review", 0) + 1
+
+
+def _scan_orphans(db: Session, sub: Subscription, provider, out: dict) -> None:
+    """Assinaturas ATIVAS no gateway com a referência deste registro que NÃO são a registrada.
+    Cancela (com confirmação) só as criadas nas tentativas recentes e sem nenhum pagamento; o resto vai para revisão.
+    A assinatura registrada nunca entra na varredura."""
+    now, registered = utcnow(), sub.provider_subscription_id
+    since = _orphan_since(sub.events, now)
+    out["orphans_scanned"] = out.get("orphans_scanned", 0) + 1
+    found = [x for x in provider.list_active_subscriptions_by_reference(str(sub.id)) if x["id"] != registered]
+    for x in found:
+        psid = x["id"]
+        if any(e.get("kind") == "needs_review" and psid in (e.get("ids") or []) for e in sub.events or []):
+            continue
+        paid = any(c.get("status") in ("approved", "refunded") for c in provider.list_subscription_charges(psid))
+        recent = since is not None and x.get("date_created") and x["date_created"] >= since.isoformat()
+        if paid or not recent:
+            _review_orphan(db, sub, psid, "paid" if paid else "outside_attempt_window", out)
+            continue
+        if sum(1 for e in sub.events or [] if e.get("kind") == "cancel_unconfirmed"
+               and e.get("provider_subscription_id") == psid) >= ORPHAN_CANCEL_ATTEMPTS:
+            _review_orphan(db, sub, psid, "cancel_unconfirmed", out)
+            continue
+        if cancel_confirmed(provider, psid):
+            _event(sub, "orphan_canceled", provider_subscription_id=psid, reason="untracked")
+            audit(db, actor_id=None, action="subscription.orphan_canceled", target_type="subscription", target_id=sub.id,
+                  data={"provider_subscription_id": psid, "reason": "untracked", "registered": registered})
+            out["orphans_canceled"] += 1
+        else:
+            _event(sub, "cancel_unconfirmed", provider_subscription_id=psid, reason="untracked")
+            out["cancel_unconfirmed"] = out.get("cancel_unconfirmed", 0) + 1
+    _event(sub, "orphans_checked", found=len(found))
+
+
+def flag_suspected_orphan(db: Session, provider, provider_subscription_id: str) -> bool:
+    """Webhook de cobrança de uma assinatura que o CLIPIA não conhece: se ela aponta para um registro local
+    (externalReference) com outra assinatura registrada, marca para a varredura de órfãs. Nunca cancela aqui."""
+    try:
+        ref = provider.get_subscription(provider_subscription_id).get("external_reference")
+        sid = uuid.UUID(str(ref))
+    except (ProviderError, ProviderNotConfigured, TypeError, ValueError):
+        return False
+    sub = db.scalar(select(Subscription).where(Subscription.id == sid).with_for_update()
+                    .execution_options(populate_existing=True))
+    if not sub or sub.provider_subscription_id == provider_subscription_id:
+        db.rollback()
+        return False
+    _event(sub, "orphan_suspected", provider_subscription_id=provider_subscription_id)
+    db.commit()
+    return True

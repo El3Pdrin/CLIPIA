@@ -28,6 +28,10 @@ class FakeAsaas:
         self.hidden = set()    # cobranças que a API responde como 404 (ainda não consultáveis)
         self.lose = set()      # POST ("/payments" ou "/subscriptions") que cria o recurso e perde a resposta (timeout)
         self.list_down = False # buscas por externalReference indisponíveis (HTTP 500)
+        self.qr_down = False   # QR Code do Pix ainda indisponível (HTTP 404) depois da cobrança criada
+        self.invoice_down = False  # faturas da assinatura indisponíveis (HTTP 500) depois da assinatura criada
+        self.unlisted = set()  # assinaturas ainda invisíveis na busca por externalReference (atraso do gateway)
+        self.sticky = set()    # assinaturas cujo DELETE responde 200 mas não surte efeito
 
     def _id(self, prefix):
         self.n += 1
@@ -54,7 +58,8 @@ class FakeAsaas:
             ref, items = req.url.params.get("externalReference"), self.payments if path == "/payments" else self.subs
             st = req.url.params.get("status")
             return httpx.Response(200, json={"data": [x for x in items.values() if x.get("externalReference") == ref
-                                                      and not x.get("deleted") and (not st or x.get("status") == st)]})
+                                                      and not x.get("deleted") and (not st or x.get("status") == st)
+                                                      and x.get("id") not in self.unlisted]})
         if path == "/payments" and method == "POST":
             p = {"id": self._id("pay"), "status": "PENDING", "invoiceUrl": "https://sandbox.asaas.com/i/x",
                  "bankSlipUrl": "https://sandbox.asaas.com/b/x" if body["billingType"] == "BOLETO" else None, **body}
@@ -64,6 +69,8 @@ class FakeAsaas:
                 raise httpx.ReadTimeout("resposta perdida", request=req)
             return httpx.Response(200, json=p)
         if path.startswith("/payments/") and path.endswith("/pixQrCode"):
+            if self.qr_down:
+                return httpx.Response(404, json={"errors": [{"code": "not_found"}]})
             return httpx.Response(200, json={"payload": "00020126-PIX", "encodedImage": "aW1n", "expirationDate": "2027-01-01"})
         if path.startswith("/payments/") and method == "GET":
             p = None if path.split("/")[2] in self.hidden else self.payments.get(path.split("/")[2])
@@ -81,13 +88,16 @@ class FakeAsaas:
                 raise httpx.ReadTimeout("resposta perdida", request=req)
             return httpx.Response(200, json=s)
         if path.startswith("/subscriptions/") and path.endswith("/payments"):
+            if self.invoice_down:
+                return httpx.Response(500, json={"errors": [{"code": "internal_error"}]})
             sid = path.split("/")[2]
             return httpx.Response(200, json={"data": [p for p in self.payments.values() if p.get("subscription") == sid]})
         if path.startswith("/subscriptions/") and method == "PUT":
             self.subs[path.split("/")[2]].update(body)
             return httpx.Response(200, json=self.subs[path.split("/")[2]])
         if path.startswith("/subscriptions/") and method == "DELETE":
-            self.subs[path.split("/")[2]]["deleted"] = True
+            if path.split("/")[2] not in self.sticky:
+                self.subs[path.split("/")[2]]["deleted"] = True
             return httpx.Response(200, json={"deleted": True, "id": path.split("/")[2]})
         if path.startswith("/subscriptions/") and method == "GET":
             return httpx.Response(200, json=self.subs[path.split("/")[2]])

@@ -129,12 +129,41 @@ def outcome_unknown(exc: Exception) -> bool:
     return not (isinstance(code, int) and 400 <= code < 500)
 
 
-def store_checkout(p: Payment, data: dict, provider_name: str, kind: str = "created") -> None:
+BILLING = {"pix": "PIX", "card": "CREDIT_CARD", "boleto": "BOLETO"}
+
+
+def store_checkout(p: Payment, data: dict, provider_name: str, kind: str = "created", billing: str | None = None) -> None:
     p.provider_payment_id = data.get("provider_payment_id")
     p.provider_preference_id = data.get("preference_id")
     for k in ("provider_status", "checkout_url", "pix_qr_code", "pix_qr_code_base64", "bank_slip_url"):
         setattr(p, k, data.get(k))
-    _event(p, kind, provider=provider_name)
+    billing = billing or data.get("billing_type")
+    _event(p, kind, provider=provider_name, **({"billing": billing} if billing else {}))
+
+
+def billing_of(p: Payment) -> str | None:
+    """Forma de pagamento no gateway (o upgrade guarda a forma escolhida nos eventos)."""
+    if p.method in BILLING:
+        return BILLING[p.method]
+    return next((e["billing"] for e in reversed(p.events or []) if e.get("billing")), None)
+
+
+def fill_extras(db: Session, p: Payment, provider) -> bool:
+    """Complementos consultados DEPOIS de gravar o id externo (QR Code do Pix). Não faz commit.
+    Falha não desfaz a cobrança: fica pendente e a próxima consulta do pagamento tenta de novo."""
+    billing = billing_of(p)
+    if p.pix_qr_code or not p.provider_payment_id or billing != "PIX":
+        return True
+    try:
+        extra = provider.checkout_extras(p.provider_payment_id, billing)
+    except Exception as exc:  # cobrança existe: nunca tratar como "não criada"
+        if (p.events or [{}])[-1].get("kind") != "extras_failed":
+            _event(p, "extras_failed", error=type(exc).__name__)
+        log.warning("Pagamento %s: QR Code do Pix ainda indisponível (%s)", p.id, type(exc).__name__)
+        return False
+    p.pix_qr_code, p.pix_qr_code_base64 = extra.get("pix_qr_code") or p.pix_qr_code, \
+        extra.get("pix_qr_code_base64") or p.pix_qr_code_base64
+    return True
 
 
 def find_lost_charge(db: Session, p: Payment, provider) -> dict | None:
@@ -191,7 +220,7 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
                 existing.status = "pending"
                 store_checkout(existing, found, prev.name, "recovered")
                 db.commit()
-                return refresh_from_provider(db, existing, "recovery")
+                return refresh_from_provider(db, existing, "recovery")  # também busca o QR Code que faltar
         # a tentativa anterior não chegou a criar a cobrança: refaz no MESMO registro (mesma chave, mesmo valor)
     pkg = pricing.get_package(package_id)
     if pricing.value("ADDON_REQUIRES_SUBSCRIPTION"):
@@ -224,6 +253,8 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
     except Exception as exc:
         db.rollback()
         if _recover_after_failure(db, p, provider, exc):
+            db.commit()  # id externo gravado antes de qualquer consulta complementar
+            fill_extras(db, p, provider)
             db.commit()
             return p
         # sem cobrança confirmada pelo provedor: fica recusado (um webhook posterior ainda pode aprová-lo)
@@ -231,7 +262,9 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
         _event(p, "create_failed", provider=provider.name, uncertain=outcome_unknown(exc))
         db.commit()
         raise
-    store_checkout(p, data, provider.name)
+    store_checkout(p, data, provider.name, billing=BILLING.get(method))
+    db.commit()  # id externo gravado ANTES das consultas complementares (QR Code): falha nelas não perde a cobrança
+    fill_extras(db, p, provider)
     db.commit()
     return p
 
@@ -331,6 +364,8 @@ def refresh_from_provider(db: Session, p: Payment, source: str = "poll") -> Paym
         from app.services import subscriptions
 
         return subscriptions.apply_charge(db, provider.get_subscription_charge(p.provider_payment_id), source) or p
+    if not p.pix_qr_code and billing_of(p) == "PIX" and fill_extras(db, p, provider):
+        db.commit()
     info = provider.get_payment(p.provider_payment_id)
     return apply_provider_payment(db, info, source) or p
 
@@ -413,6 +448,8 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
 #     unknown_subscription
 #     not_found            o Asaas responde 404 e o CLIPIA não conhece o recurso: evento inválido, sem novas tentativas
 #     needs_reconciliation recurso conhecido pelo CLIPIA continua 404 após várias entregas: para revisão manual
+#     orphan_suspected     cobrança de assinatura não registrada cuja externalReference é de um cliente CLIPIA:
+#                          marcada para a varredura de órfãs da reconciliação (nunca cancela no webhook)
 #   5xx (o Asaas reenvia):
 #     retry                falha temporária (rede, 5xx/429 do Asaas) ou recurso conhecido ainda indisponível (404)
 #   Erro interno inesperado → 500 (nada é gravado: transação desfeita) e o Asaas reenvia.
@@ -499,6 +536,8 @@ def handle_asaas_webhook(db: Session, headers: dict, body: dict) -> str:
                           "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
                           "due_date": info.get("due_date")}
                 result = "processed" if subscriptions.apply_charge(db, charge, "webhook") else "unknown_subscription"
+                if result == "unknown_subscription" and subscriptions.flag_suspected_orphan(db, provider, info["subscription_id"]):
+                    result = "orphan_suspected"  # cobrança de assinatura não registrada de um cliente CLIPIA: varredura
             else:
                 result = "processed" if apply_provider_payment(db, info, "webhook") else "unknown_payment"
         else:

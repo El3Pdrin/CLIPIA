@@ -113,15 +113,19 @@ class AsaasProvider(PaymentProvider):
             "description": f"{get_settings().BRAND_NAME} - {package['name']} ({package['credits']} créditos)"[:500],
             "externalReference": str(payment.id),
         })
-        return self._checkout_data({**d, "billingType": d.get("billingType") or billing})
+        # Só o POST: o QR Code do Pix vem depois (checkout_extras), com o id já gravado no CLIPIA.
+        return self._charge_data({**d, "billingType": d.get("billingType") or billing})
 
-    def _checkout_data(self, d: dict) -> dict:
-        out = {"provider_payment_id": str(d["id"]), "provider_status": d.get("status"), "checkout_url": d.get("invoiceUrl"),
-               "bank_slip_url": d.get("bankSlipUrl"), "amount": d.get("value"), "billing_type": d.get("billingType")}
-        if d.get("billingType") == "PIX":
-            q = self._call("GET", f"/payments/{d['id']}/pixQrCode", "Falha ao gerar o QR Code Pix no Asaas")
-            out["pix_qr_code"], out["pix_qr_code_base64"] = q.get("payload"), q.get("encodedImage")
-        return out
+    def _charge_data(self, d: dict) -> dict:
+        return {"provider_payment_id": str(d["id"]), "provider_status": d.get("status"), "checkout_url": d.get("invoiceUrl"),
+                "bank_slip_url": d.get("bankSlipUrl"), "amount": d.get("value"), "billing_type": d.get("billingType")}
+
+    def checkout_extras(self, provider_payment_id: str, billing_type: str | None) -> dict:
+        """Complementos consultados DEPOIS da criação (QR Code do Pix). Falha aqui nunca significa 'cobrança não criada'."""
+        if billing_type != "PIX":
+            return {}
+        q = self._call("GET", f"/payments/{provider_payment_id}/pixQrCode", "Falha ao gerar o QR Code Pix no Asaas")
+        return {"pix_qr_code": q.get("payload"), "pix_qr_code_base64": q.get("encodedImage")}
 
     def find_payment_by_reference(self, reference: str) -> dict | None:
         """Cobrança já criada para este registro local (resposta da criação perdida). Nunca cria nada."""
@@ -130,7 +134,7 @@ class AsaasProvider(PaymentProvider):
         live = [p for p in d.get("data") or [] if not p.get("deleted") and p.get("externalReference") == reference]
         if not live:
             return None
-        out = self._checkout_data(live[0])
+        out = self._charge_data(live[0])
         out["duplicates"] = [str(p["id"]) for p in live[1:]]
         return out
 
@@ -165,9 +169,21 @@ class AsaasProvider(PaymentProvider):
                            f"({plan['monthly_credits']} créditos/mês)"[:500],
             "externalReference": str(subscription.id),
         })
-        first = self.first_subscription_payment(str(d["id"]))
-        return {"provider_subscription_id": str(d["id"]), "provider_status": d.get("status"),
-                "checkout_url": (first or {}).get("invoiceUrl"), "first_payment_id": (first or {}).get("id")}
+        # Só o POST: a fatura da primeira cobrança vem depois (subscription_invoice), com o id já gravado no CLIPIA.
+        return {"provider_subscription_id": str(d["id"]), "provider_status": d.get("status")}
+
+    def subscription_invoice(self, provider_subscription_id: str) -> str | None:
+        """Link da fatura da primeira cobrança pendente (consultado depois da criação)."""
+        return (self.first_subscription_payment(provider_subscription_id) or {}).get("invoiceUrl")
+
+    def list_active_subscriptions_by_reference(self, reference: str) -> list[dict]:
+        """Todas as assinaturas ACTIVE (não removidas) com esta externalReference: varredura de órfãs."""
+        d = self._call("GET", "/subscriptions", "Falha ao consultar assinaturas no Asaas",
+                       params={"externalReference": reference, "status": "ACTIVE", "limit": 100})
+        return [{"id": str(x["id"]), "date_created": str(x.get("dateCreated") or "")[:10] or None, "amount": x.get("value"),
+                 "cycle": x.get("cycle")}
+                for x in d.get("data") or [] if x.get("id") and not x.get("deleted")
+                and str(x.get("status") or "").upper() == "ACTIVE" and x.get("externalReference") == reference]
 
     def find_subscription_by_reference(self, reference: str, created_since=None) -> dict | None:
         """Assinatura ATIVA criada para este registro local (resposta da criação perdida). Nunca cria nada.
@@ -188,9 +204,9 @@ class AsaasProvider(PaymentProvider):
             return None
         if len(live) > 1:
             return {"ambiguous": True, "ids": sorted(str(x["id"]) for x in live)}
-        s, first = live[0], self.first_subscription_payment(str(live[0]["id"]))
+        s = live[0]
         return {"provider_subscription_id": str(s["id"]), "provider_status": s.get("status"), "amount": s.get("value"),
-                "cycle": s.get("cycle"), "checkout_url": (first or {}).get("invoiceUrl")}
+                "cycle": s.get("cycle")}
 
     def list_subscription_charges(self, provider_subscription_id: str) -> list[dict]:
         """Cobranças da assinatura no Asaas (reconciliação: renovações cujo webhook se perdeu)."""
