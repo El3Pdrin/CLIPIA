@@ -417,10 +417,14 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
                 db.flush()
         except IntegrityError:
             p = db.scalar(select(Payment).where(Payment.user_id == sub.user_id, Payment.idempotency_key == key))
+    months = 12 if p.billing_cycle == "annual" else 1
+    deleted = bool(info.get("deleted"))
+    superseded = _charge_superseded(db, sub, p, months)
+    # inadimplência válida: cobrança não excluída, de um ciclo ainda não coberto, numa assinatura não cancelada
+    valid = not deleted and not superseded and sub.status != "canceled"
     done = payments.apply_status(db, p, info.get("status") or "pending", info.get("transaction_amount"),
-                                 info.get("provider_status"), source)
+                                 info.get("provider_status"), source, notify_rejected=valid)
     if done == "approved":
-        months = 12 if p.billing_cycle == "annual" else 1
         current_end = _aware(sub.current_period_end)
         if p.due_date:  # ancorado no vencimento: pagar com atraso não empurra o ciclo
             new_end = add_months(datetime.combine(p.due_date, time.min, tzinfo=UTC), months)
@@ -431,14 +435,50 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
         if sub.status in ("pending", "past_due"):
             sub.status = "active"
         _event(sub, "charge_approved", payment_id=str(p.id))
+    elif p.status == "rejected" and not valid:
+        if not any(e.get("kind") == "rejection_ignored" for e in p.events or []):  # evento atrasado/excluído: só registra
+            payments._event(p, "rejection_ignored", reason="deleted" if deleted else "superseded" if superseded else "canceled",
+                            source=source)
+            _event(sub, "charge_ignored", payment_id=str(p.id), reason="deleted" if deleted else "superseded"
+                   if superseded else "canceled")
     elif done == "rejected" and sub.status == "active":
         sub.status = "past_due"
         _event(sub, "charge_rejected", payment_id=str(p.id))
         notify(db, sub.user_id, "subscription_past_due", "Assinatura com pagamento pendente",
                "Não conseguimos cobrar sua assinatura. Atualize o meio de pagamento.", "/app/creditos",
                dedupe_key=f"subscription_past_due:{p.id}")
+    if sub.status == "past_due" and sub.provider_status != "paused" and not _open_delinquency(db, sub):
+        sub.status = "active"  # o atraso que gerou o past_due foi pago, superado ou excluído
+        _event(sub, "past_due_cleared", payment_id=str(p.id), source=source)
+        audit(db, actor_id=None, action="subscription.past_due_cleared", target_type="subscription", target_id=sub.id,
+              data={"payment_id": str(p.id), "source": source})
     db.commit()
     return p
+
+
+def _charge_superseded(db: Session, sub: Subscription, p: Payment, months: int) -> bool:
+    """Cobrança de um ciclo já coberto: o período pago vai além do ciclo dela, ou um ciclo igual/posterior já foi pago.
+    Uma cobrança assim, se vencida/excluída depois (webhook atrasado, fora de ordem), não é inadimplência."""
+    if not p.due_date:
+        return False
+    covered = add_months(datetime.combine(p.due_date, time.min, tzinfo=UTC), months)
+    end = _aware(sub.current_period_end)
+    if end and covered <= end + DUE_TOLERANCE:
+        return True
+    return db.scalar(select(Payment.id).where(
+        Payment.subscription_id == sub.id, Payment.method == "subscription", Payment.status == "approved",
+        Payment.due_date >= p.due_date, Payment.id != p.id).limit(1)) is not None
+
+
+def _open_delinquency(db: Session, sub: Subscription) -> bool:
+    """Existe cobrança vencida válida (não excluída, não superada) desta assinatura?"""
+    db.flush()
+    for q in db.scalars(select(Payment).where(Payment.subscription_id == sub.id, Payment.method == "subscription",
+                                              Payment.status == "rejected")):
+        months = 12 if q.billing_cycle == "annual" else 1
+        if not any(e.get("kind") == "rejection_ignored" for e in q.events or []) and not _charge_superseded(db, sub, q, months):
+            return True
+    return False
 
 
 def grant_due(db: Session, user_id=None) -> int:
@@ -924,6 +964,9 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 continue
             psid, uid = sub.provider_subscription_id, sub.user_id
             charges = provider.list_subscription_charges(psid)
+            # pagas/estornadas antes das vencidas, cada grupo por vencimento: o resultado não depende da ordem da API e
+            # um atraso já superado por um ciclo pago no mesmo lote não gera past_due nem aviso
+            charges = sorted(charges, key=lambda c: (c.get("status") == "rejected", str(c.get("due_date") or ""), str(c.get("id"))))
             for c in charges:
                 if c.get("status") == "pending":
                     continue
@@ -933,7 +976,9 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 local = db.scalar(select(Payment).where(Payment.user_id == uid,
                                                         Payment.idempotency_key == f"subcharge:{c['id']}"[:100])
                                   .execution_options(populate_existing=True))
-                if local is not None and (local.status == c["status"] or payments.needs_review(local)):
+                pending_ignore = c.get("deleted") and local is not None and local.status == "rejected" and not any(
+                    e.get("kind") == "rejection_ignored" for e in local.events or [])
+                if local is not None and ((local.status == c["status"] and not pending_ignore) or payments.needs_review(local)):
                     continue
                 if apply_charge(db, c, "reconcile") is not None:  # trava e recarrega a assinatura de novo
                     out["charges_applied"] += 1

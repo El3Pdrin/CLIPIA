@@ -148,6 +148,7 @@ class AsaasProvider(PaymentProvider):
             "transaction_amount": d.get("value"),
             "subscription_id": d.get("subscription"),
             "due_date": d.get("dueDate"),
+            "deleted": bool(d.get("deleted")),
         }
 
     def verify_webhook(self, *, headers, query):
@@ -214,7 +215,7 @@ class AsaasProvider(PaymentProvider):
                        params={"limit": 100})
         return [{"id": str(p["id"]), "subscription_id": provider_subscription_id,
                  "status": normalize_status(p.get("status"), bool(p.get("deleted"))), "provider_status": p.get("status"),
-                 "transaction_amount": p.get("value"), "due_date": p.get("dueDate")}
+                 "transaction_amount": p.get("value"), "due_date": p.get("dueDate"), "deleted": bool(p.get("deleted"))}
                 for p in d.get("data") or [] if p.get("id")]
 
     def first_subscription_payment(self, provider_subscription_id: str) -> dict | None:
@@ -243,7 +244,7 @@ class AsaasProvider(PaymentProvider):
         info = self.get_payment(charge_id)
         return {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
                 "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
-                "due_date": info.get("due_date")}
+                "due_date": info.get("due_date"), "deleted": info.get("deleted", False)}
 
     # ---------- somente Sandbox
     def sandbox_confirm(self, provider_payment_id: str) -> None:

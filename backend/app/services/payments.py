@@ -292,9 +292,11 @@ def apply_provider_payment(db: Session, info: dict, source: str) -> Payment | No
     return p
 
 
-def apply_status(db: Session, p: Payment, new: str, amount, provider_status, source: str) -> str | None:
+def apply_status(db: Session, p: Payment, new: str, amount, provider_status, source: str,
+                 notify_rejected: bool = True) -> str | None:
     """Transição de status de um pagamento (avulso ou cobrança de assinatura). Não faz commit.
-    Retorna a transição efetivada ('approved' | 'rejected' | 'refunded') ou None."""
+    Retorna a transição efetivada ('approved' | 'rejected' | 'refunded') ou None.
+    notify_rejected=False: cobrança excluída/superada (não é inadimplência) — registra sem avisar o usuário."""
     changed = p.provider_status != provider_status
     p.provider_status = provider_status
     if new == "approved" and amount is not None and round(float(amount) * 100) != p.amount_cents:
@@ -328,6 +330,8 @@ def apply_status(db: Session, p: Payment, new: str, amount, provider_status, sou
         return "approved"
     if new == "rejected" and p.status == "pending":
         p.status = "rejected"
+        if not notify_rejected:
+            return "rejected"
         notify(db, p.user_id, "payment_rejected", "Cobrança da assinatura recusada" if sub else "Pagamento recusado",
                "Pague a cobrança pendente ou atualize o meio de pagamento." if sub else "A cobrança venceu sem pagamento. Gere uma nova.",
                "/app/creditos", dedupe_key=f"payment_rejected:{p.id}")
@@ -534,7 +538,7 @@ def handle_asaas_webhook(db: Session, headers: dict, body: dict) -> str:
             if info.get("subscription_id"):
                 charge = {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
                           "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
-                          "due_date": info.get("due_date")}
+                          "due_date": info.get("due_date"), "deleted": info.get("deleted", False)}
                 result = "processed" if subscriptions.apply_charge(db, charge, "webhook") else "unknown_subscription"
                 if result == "unknown_subscription" and subscriptions.flag_suspected_orphan(db, provider, info["subscription_id"]):
                     result = "orphan_suspected"  # cobrança de assinatura não registrada de um cliente CLIPIA: varredura
