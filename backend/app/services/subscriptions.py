@@ -11,15 +11,16 @@
   (0 = continuam válidos).
 """
 import logging
+import time as _time
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import Conflict, NotFound, UserInputError
+from app.core.errors import Conflict, NotFound, ProviderError, ProviderNotConfigured, UserInputError
 from app.models import Payment, Subscription, SubscriptionChange, User, utcnow
 from app.providers import registry
 from app.services import credits, payments, pricing
@@ -84,6 +85,54 @@ def refresh(db: Session, sub: Subscription) -> Subscription:
     return sub
 
 
+PROVIDER_CYCLES = {"MONTHLY": "monthly", "YEARLY": "annual"}
+
+
+def _store_created(sub: Subscription, data: dict) -> None:
+    sub.provider_subscription_id = data.get("provider_subscription_id")
+    sub.checkout_url = data.get("checkout_url")
+    sub.provider_status = data.get("provider_status")
+
+
+def _attempt_since(sub: Subscription) -> date | None:
+    """Data (com 1 dia de folga para fuso) da última tentativa de criação registrada neste registro local."""
+    for e in reversed(sub.events or []):
+        if e.get("kind") == "creating" and e.get("ts"):
+            try:
+                return (datetime.fromisoformat(e["ts"]) - timedelta(days=1)).date()
+            except ValueError:
+                return None
+    return None
+
+
+def find_lost_subscription(db: Session, sub: Subscription, provider) -> dict | None:
+    """Assinatura ATIVA criada no provedor nesta tentativa cuja resposta se perdeu (busca pela externalReference,
+    filtrada por status e data). Nunca cria nem cancela nada aqui. Mais de uma candidata → revisão manual."""
+    found = provider.find_subscription_by_reference(str(sub.id), created_since=_attempt_since(sub))
+    if found and found.get("ambiguous"):
+        if not any(e.get("kind") == "needs_review" and e.get("ids") == found["ids"] for e in sub.events or []):
+            _event(sub, "needs_review", ids=found["ids"])
+            audit(db, actor_id=None, action="subscription.ambiguous_provider_subscriptions", target_type="subscription",
+                  target_id=sub.id, data={"provider_subscription_ids": found["ids"], "action": "revisar e cancelar a excedente"})
+            log.error("Assinatura %s: %s assinaturas ativas no gateway para a mesma tentativa (revisão manual)",
+                      sub.id, len(found["ids"]))
+    return found
+
+
+def _matches(found: dict, sub: Subscription) -> bool:
+    amount = found.get("amount")
+    return (amount is None or round(float(amount) * 100) == sub.amount_cents) \
+        and PROVIDER_CYCLES.get(str(found.get("cycle") or "").upper(), sub.billing_cycle) == sub.billing_cycle
+
+
+def _drop_orphan(db: Session, sub: Subscription, provider, found: dict, reason: str) -> None:
+    """Cancela no provedor uma assinatura sem uso (checkout perdido/diferente). Falha propaga: nada novo é criado."""
+    provider.cancel_subscription(found["provider_subscription_id"])
+    _event(sub, "orphan_canceled", provider_subscription_id=found["provider_subscription_id"], reason=reason)
+    audit(db, actor_id=None, action="subscription.orphan_canceled", target_type="subscription", target_id=sub.id,
+          data={"provider_subscription_id": found["provider_subscription_id"], "reason": reason})
+
+
 def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method: str = "card",
           cpf_cnpj: str | None = None) -> Subscription:
     if cycle not in CYCLES:
@@ -109,6 +158,20 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
                 registry.get_payment().cancel_subscription(sub.provider_subscription_id)
             except Exception:  # checkout abandonado: falha ao cancelar não impede novo checkout
                 _event(sub, "cancel_pending_failed")
+        elif sub.provider == provider.name and (sub.events or [{}])[-1].get("kind") in ("creating", "create_failed"):
+            # tentativa anterior sem resposta conclusiva: procura a assinatura no provedor antes de criar outra
+            found = find_lost_subscription(db, sub, provider)  # falha na consulta propaga: nunca cria sem conferir
+            if found and found.get("ambiguous"):
+                db.commit()
+                raise Conflict("Sua assinatura anterior está em revisão. Nossa equipe vai entrar em contato.",
+                               code="subscription_review")
+            if found and _matches(found, sub) and sub.plan_id == plan["id"] and sub.billing_cycle == cycle:
+                _store_created(sub, found)
+                _event(sub, "recovered", provider=provider.name)
+                db.commit()
+                return sub
+            if found:
+                _drop_orphan(db, sub, provider, found, "replaced")
     customer_id = payments.ensure_customer(db, user, provider, cpf_cnpj)
     if not sub:
         sub = Subscription(user_id=user.id, events=[])
@@ -127,14 +190,27 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
     try:
         data = provider.create_subscription(subscription=sub, plan=plan, payer_email=user.email, amount_cents=amount,
                                             frequency_months=12 if cycle == "annual" else 1, **extra)
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        _event(sub, "create_failed", provider=provider.name)  # segue pendente; nova tentativa recria o checkout
-        db.commit()
-        raise
-    sub.provider_subscription_id = data.get("provider_subscription_id")
-    sub.checkout_url = data.get("checkout_url")
-    sub.provider_status = data.get("provider_status")
+        found = None
+        if payments.outcome_unknown(exc):
+            try:
+                found = find_lost_subscription(db, sub, provider)
+                if found and found.get("ambiguous"):
+                    found = None
+                elif found and not _matches(found, sub):
+                    _drop_orphan(db, sub, provider, found, "mismatch")
+                    found = None
+            except Exception:  # consulta indisponível: a próxima tentativa consulta de novo antes de criar
+                log.warning("Assinatura %s: resultado da criação incerto e consulta indisponível", sub.id)
+                found = None
+        if not found:
+            _event(sub, "create_failed", provider=provider.name, uncertain=payments.outcome_unknown(exc))
+            db.commit()  # segue pendente; nova tentativa consulta o provedor e só então recria o checkout
+            raise
+        data = found
+        _event(sub, "recovered", provider=provider.name)
+    _store_created(sub, data)
     _event(sub, "created", plan=plan["id"], cycle=cycle, provider=provider.name, method=method)
     db.commit()
     return sub
@@ -209,7 +285,8 @@ def apply_provider_subscription(db: Session, info: dict, source: str) -> Subscri
         sid = uuid.UUID(str(info.get("external_reference")))
     except (TypeError, ValueError):
         return None
-    sub = db.scalar(select(Subscription).where(Subscription.id == sid).with_for_update())
+    db.flush()  # a leitura abaixo recarrega do banco: alterações pendentes da sessão são gravadas antes
+    sub = db.scalar(select(Subscription).where(Subscription.id == sid).with_for_update().execution_options(populate_existing=True))
     if not sub:
         return None
     if sub.provider_subscription_id and str(info.get("id")) != sub.provider_subscription_id:
@@ -268,13 +345,15 @@ def _apply_pending_plan(sub: Subscription, amount, due: date | None = None) -> N
 
 def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
     """Cobrança recorrente consultada no provedor → Payment idempotente → créditos uma única vez por ciclo."""
+    db.flush()  # a leitura abaixo recarrega do banco: alterações pendentes da sessão são gravadas antes
     sub = db.scalar(select(Subscription).where(Subscription.provider_subscription_id == str(info.get("subscription_id")))
-                    .with_for_update())
+                    .with_for_update().execution_options(populate_existing=True))
     if not sub:
         return None
     key = f"subcharge:{info['id']}"[:100]
     due = _parse_date(info.get("due_date"))
-    p = db.scalar(select(Payment).where(Payment.user_id == sub.user_id, Payment.idempotency_key == key).with_for_update())
+    p = db.scalar(select(Payment).where(Payment.user_id == sub.user_id, Payment.idempotency_key == key).with_for_update()
+                  .execution_options(populate_existing=True))
     if not p:
         _apply_pending_plan(sub, info.get("transaction_amount"), due)
         annual = sub.billing_cycle == "annual"
@@ -553,16 +632,16 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
     item = {"name": f"Upgrade para o plano {target['name']}", "credits": t["credits_now"]}
     try:
         data = provider.create_checkout(payment=p, package=item, payer_email=user.email, **extra)
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        p.status, ch.status = "rejected", "canceled"
-        payments._event(p, "create_failed", provider=provider.name)
-        db.commit()
-        raise
-    for k in ("checkout_url", "pix_qr_code", "pix_qr_code_base64", "bank_slip_url", "provider_status"):
-        setattr(p, k, data.get(k))
-    p.provider_payment_id = data.get("provider_payment_id")
-    payments._event(p, "created", provider=provider.name)
+        if not payments._recover_after_failure(db, p, provider, exc):
+            p.status, ch.status = "rejected", "canceled"
+            payments._event(p, "create_failed", provider=provider.name, uncertain=payments.outcome_unknown(exc))
+            db.commit()
+            raise
+        data = None
+    if data is not None:
+        payments.store_checkout(p, data, provider.name)
     _event(sub, "upgrade_requested", plan=target["id"], payment_id=str(p.id), amount_cents=t["amount_cents"])
     db.commit()
     return ch, p
@@ -716,3 +795,99 @@ def notify_overdue(db: Session) -> int:
                dedupe_key=f"subscription_overdue:{sub.id}:{tag}:{kind}")
         n += 1
     return n
+
+
+RENEWAL_WINDOW = timedelta(days=3)
+RECONCILE_CHARGE_DAYS = 60
+
+
+def _lock_sub(db: Session, sid, *conds) -> Subscription | None:
+    """Trava a assinatura e RECARREGA do banco (nunca usa cópia antiga da sessão); ocupada → None (próxima rodada)."""
+    return db.scalar(select(Subscription).where(Subscription.id == sid, *conds)
+                     .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+
+
+def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> dict:
+    """Reconciliação periódica das assinaturas (SÓ consulta o provedor; nunca cria assinatura ou cobrança):
+    1) criação cuja resposta se perdeu: adota a assinatura ATIVA desta tentativa ou cancela a órfã divergente;
+    2) cobranças pagas/vencidas/estornadas cujo webhook se perdeu: aplicadas pelo mesmo caminho do webhook (apply_charge).
+    Cada assinatura é processada com trava de linha, dados recarregados e condições conferidas de novo sob a trava."""
+    provider = registry.get_payment()
+    out = {"recovered": 0, "orphans_canceled": 0, "charges_applied": 0, "errors": 0}
+    if provider.is_mock or not provider.configured():
+        return out
+
+    def lost_conds():
+        return (Subscription.provider == provider.name, Subscription.status == "pending",
+                Subscription.provider_subscription_id.is_(None), Subscription.updated_at < utcnow() - payments.RECONCILE_MIN_AGE)
+
+    def due_conds():
+        return (Subscription.provider == provider.name, Subscription.provider_subscription_id.is_not(None),
+                Subscription.status.in_(("pending", "active", "past_due")),
+                or_(Subscription.status != "active", Subscription.current_period_end.is_(None),
+                    Subscription.current_period_end < utcnow() + RENEWAL_WINDOW))
+
+    def expired() -> bool:
+        if deadline is not None and _time.monotonic() > deadline:
+            out["stopped"] = True
+            return True
+        return False
+
+    lost = list(db.scalars(select(Subscription.id).where(*lost_conds()).order_by(Subscription.updated_at).limit(limit)))
+    db.rollback()
+    for sid in lost:
+        if expired():
+            return out
+        try:
+            sub = _lock_sub(db, sid, *lost_conds())
+            if sub is None or (sub.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
+                db.rollback()
+                continue
+            found = find_lost_subscription(db, sub, provider)
+            if found and found.get("ambiguous"):
+                pass  # registrado para revisão manual; nada é adotado nem cancelado
+            elif found and _matches(found, sub):
+                _store_created(sub, found)
+                _event(sub, "recovered", provider=provider.name, source="reconcile")
+                out["recovered"] += 1
+            elif found:
+                _drop_orphan(db, sub, provider, found, "mismatch")
+                out["orphans_canceled"] += 1
+            db.commit()
+        except (ProviderError, ProviderNotConfigured) as e:
+            db.rollback()
+            out["errors"] += 1
+            log.warning("Reconciliação da assinatura %s adiada: %s", sid, e.message)
+
+    due = list(db.scalars(select(Subscription.id).where(*due_conds()).order_by(Subscription.updated_at).limit(limit)))
+    db.rollback()
+    since = (utcnow() - timedelta(days=RECONCILE_CHARGE_DAYS)).date()
+    for sid in due:
+        if expired():
+            return out
+        try:
+            sub = _lock_sub(db, sid, *due_conds())
+            if sub is None:
+                db.rollback()
+                continue
+            psid, uid = sub.provider_subscription_id, sub.user_id
+            charges = provider.list_subscription_charges(psid)
+            for c in charges:
+                if c.get("status") == "pending":
+                    continue
+                d = _parse_date(c.get("due_date"))
+                if d and d < since:
+                    continue
+                local = db.scalar(select(Payment).where(Payment.user_id == uid,
+                                                        Payment.idempotency_key == f"subcharge:{c['id']}"[:100])
+                                  .execution_options(populate_existing=True))
+                if local is not None and (local.status == c["status"] or payments.needs_review(local)):
+                    continue
+                if apply_charge(db, c, "reconcile") is not None:  # trava e recarrega a assinatura de novo
+                    out["charges_applied"] += 1
+            db.commit()
+        except (ProviderError, ProviderNotConfigured) as e:
+            db.rollback()
+            out["errors"] += 1
+            log.warning("Reconciliação das cobranças da assinatura %s adiada: %s", sid, e.message)
+    return out

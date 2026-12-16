@@ -128,3 +128,18 @@ class PaymentProvider(Provider):
     def get_subscription_charge(self, charge_id: str) -> dict:
         """Retorna {id, subscription_id, status (approved|pending|rejected|refunded), transaction_amount}."""
         raise NotImplementedError
+
+    # Recuperação e reconciliação (gateways que permitem busca pela referência do CLIPIA).
+    # Padrão None/[]: o gateway não oferece busca e nada muda no fluxo.
+    def find_payment_by_reference(self, reference: str) -> dict | None:
+        """Cobrança já criada com externalReference=reference (mesmo formato de create_checkout) ou None."""
+        return None
+
+    def find_subscription_by_reference(self, reference: str, created_since=None) -> dict | None:
+        """Assinatura ativa com externalReference=reference criada a partir de created_since
+        ({provider_subscription_id, amount, cycle, ...}), {"ambiguous": True, "ids": [...]} ou None."""
+        return None
+
+    def list_subscription_charges(self, provider_subscription_id: str) -> list[dict]:
+        """Cobranças da assinatura no formato de get_subscription_charge."""
+        return []

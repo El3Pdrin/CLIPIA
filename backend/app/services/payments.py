@@ -2,10 +2,11 @@
 (consulta ao provedor, nunca confiando no payload do webhook) e crédito único."""
 import calendar
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -119,6 +120,56 @@ def provider_call_in_progress(events: list | None) -> bool:
     return last.get("kind") == "creating" and datetime.fromisoformat(last["ts"]) > utcnow() - CALL_WINDOW
 
 
+def outcome_unknown(exc: Exception) -> bool:
+    """Falha sem resposta conclusiva do provedor (timeout, conexão, HTTP 5xx): a cobrança PODE ter sido criada.
+    HTTP 4xx = o provedor recusou o pedido (nada foi criado)."""
+    if isinstance(exc, ProviderNotConfigured):
+        return False
+    code = getattr(exc, "status_code", None)
+    return not (isinstance(code, int) and 400 <= code < 500)
+
+
+def store_checkout(p: Payment, data: dict, provider_name: str, kind: str = "created") -> None:
+    p.provider_payment_id = data.get("provider_payment_id")
+    p.provider_preference_id = data.get("preference_id")
+    for k in ("provider_status", "checkout_url", "pix_qr_code", "pix_qr_code_base64", "bank_slip_url"):
+        setattr(p, k, data.get(k))
+    _event(p, kind, provider=provider_name)
+
+
+def find_lost_charge(db: Session, p: Payment, provider) -> dict | None:
+    """Cobrança criada no provedor para este registro cuja resposta se perdeu (busca pela externalReference).
+    Nunca cria cobrança. Valor diferente do registro: auditado e tratado como conflito (revisão manual)."""
+    found = provider.find_payment_by_reference(str(p.id))
+    if not found:
+        return None
+    if found.get("duplicates"):
+        audit(db, actor_id=None, action="payment.duplicate_charges", target_type="payment", target_id=p.id,
+              data={"kept": found.get("provider_payment_id"), "others": found["duplicates"]})
+    amount = found.get("amount")
+    if amount is not None and round(float(amount) * 100) != p.amount_cents:
+        _event(p, "recover_mismatch", got=amount, provider_payment_id=found.get("provider_payment_id"))
+        audit(db, actor_id=None, action="payment.recover_mismatch", target_type="payment", target_id=p.id,
+              data={"expected_cents": p.amount_cents, "got": amount, "provider_payment_id": found.get("provider_payment_id")})
+        return {"mismatch": True}
+    return found
+
+
+def _recover_after_failure(db: Session, p: Payment, provider, exc: Exception) -> bool:
+    """Após falha na criação: se o resultado é incerto, procura a cobrança no provedor e a adota (sem criar outra)."""
+    if not outcome_unknown(exc):
+        return False
+    try:
+        found = find_lost_charge(db, p, provider)
+    except Exception:  # consulta também falhou: fica para a próxima tentativa/reconciliação (que consulta antes de criar)
+        log.warning("Pagamento %s: resultado da criação incerto e consulta indisponível", p.id)
+        return False
+    if not found or found.get("mismatch"):
+        return False
+    store_checkout(p, found, provider.name, "recovered")
+    return True
+
+
 def create_checkout(db: Session, user: User, package_id: str, method: str, idem_key: str, cpf_cnpj: str | None = None) -> Payment:
     key = (idem_key or str(uuid.uuid4()))[:100]
     existing = db.scalar(select(Payment).where(Payment.user_id == user.id, Payment.idempotency_key == key).with_for_update())
@@ -128,6 +179,19 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
         last = (existing.events or [{}])[-1].get("kind")
         if last not in ("creating", "create_failed"):
             return existing
+        # tentativa anterior sem resposta conclusiva: antes de criar, procura a cobrança no provedor (resposta perdida)
+        prev = registry.get_payment()
+        if existing.provider == prev.name:
+            found = find_lost_charge(db, existing, prev)  # falha na consulta propaga: nunca cria sem conferir
+            if found and found.get("mismatch"):
+                db.commit()
+                raise Conflict("Encontramos uma cobrança anterior diferente desta compra e ela será revisada. "
+                               "Inicie uma nova compra.", code="payment_review")
+            if found:
+                existing.status = "pending"
+                store_checkout(existing, found, prev.name, "recovered")
+                db.commit()
+                return refresh_from_provider(db, existing, "recovery")
         # a tentativa anterior não chegou a criar a cobrança: refaz no MESMO registro (mesma chave, mesmo valor)
     pkg = pricing.get_package(package_id)
     if pricing.value("ADDON_REQUIRES_SUBSCRIPTION"):
@@ -157,21 +221,17 @@ def create_checkout(db: Session, user: User, package_id: str, method: str, idem_
     extra = {"customer_id": customer_id, "method": method} if provider.needs_customer else {}
     try:
         data = provider.create_checkout(payment=p, package=pkg, payer_email=user.email, **extra)
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        if _recover_after_failure(db, p, provider, exc):
+            db.commit()
+            return p
         # sem cobrança confirmada pelo provedor: fica recusado (um webhook posterior ainda pode aprová-lo)
         p.status = "rejected"
-        _event(p, "create_failed", provider=provider.name)
+        _event(p, "create_failed", provider=provider.name, uncertain=outcome_unknown(exc))
         db.commit()
         raise
-    p.provider_payment_id = data.get("provider_payment_id")
-    p.provider_preference_id = data.get("preference_id")
-    p.provider_status = data.get("provider_status")
-    p.checkout_url = data.get("checkout_url")
-    p.pix_qr_code = data.get("pix_qr_code")
-    p.pix_qr_code_base64 = data.get("pix_qr_code_base64")
-    p.bank_slip_url = data.get("bank_slip_url")
-    _event(p, "created", provider=provider.name)
+    store_checkout(p, data, provider.name)
     db.commit()
     return p
 
@@ -183,12 +243,14 @@ def apply_provider_payment(db: Session, info: dict, source: str) -> Payment | No
         pid = uuid.UUID(str(ref))
     except (TypeError, ValueError):
         return None
-    p = db.scalar(select(Payment).where(Payment.id == pid).with_for_update())
+    db.flush()  # a leitura abaixo recarrega do banco: alterações pendentes da sessão são gravadas antes
+    p = db.scalar(select(Payment).where(Payment.id == pid).with_for_update().execution_options(populate_existing=True))
     if not p:
         return None
     new = STATUS_MAP.get(str(info.get("status")), "pending")
     if p.provider_payment_id and info.get("id") and p.provider_payment_id != str(info["id"]) and p.method == "pix":
-        _event(p, "id_mismatch", got=str(info["id"]))
+        if not any(e.get("kind") == "id_mismatch" and e.get("got") == str(info["id"]) for e in p.events or []):
+            _event(p, "id_mismatch", got=str(info["id"]))  # registrado uma vez (sem ruído a cada consulta)
         db.commit()
         return p
     p.provider_payment_id = p.provider_payment_id or str(info.get("id"))
@@ -200,13 +262,16 @@ def apply_provider_payment(db: Session, info: dict, source: str) -> Payment | No
 def apply_status(db: Session, p: Payment, new: str, amount, provider_status, source: str) -> str | None:
     """Transição de status de um pagamento (avulso ou cobrança de assinatura). Não faz commit.
     Retorna a transição efetivada ('approved' | 'rejected' | 'refunded') ou None."""
+    changed = p.provider_status != provider_status
     p.provider_status = provider_status
     if new == "approved" and amount is not None and round(float(amount) * 100) != p.amount_cents:
-        _event(p, "amount_mismatch", expected=p.amount_cents, got=amount, source=source)
-        audit(db, actor_id=None, action="payment.amount_mismatch", target_type="payment", target_id=p.id,
-              data={"expected_cents": p.amount_cents, "got": amount})
+        if not any(e.get("kind") == "amount_mismatch" and e.get("got") == amount for e in p.events or []):
+            _event(p, "amount_mismatch", expected=p.amount_cents, got=amount, source=source)  # uma vez por valor
+            audit(db, actor_id=None, action="payment.amount_mismatch", target_type="payment", target_id=p.id,
+                  data={"expected_cents": p.amount_cents, "got": amount})
         return None
-    _event(p, "status", status=provider_status, source=source)
+    if changed:  # consultas repetidas sem mudança não apagam o histórico (limite de 50 eventos)
+        _event(p, "status", status=provider_status, source=source)
     if p.method == "upgrade":
         from app.services import subscriptions
 
@@ -268,6 +333,75 @@ def refresh_from_provider(db: Session, p: Payment, source: str = "poll") -> Paym
         return subscriptions.apply_charge(db, provider.get_subscription_charge(p.provider_payment_id), source) or p
     info = provider.get_payment(p.provider_payment_id)
     return apply_provider_payment(db, info, source) or p
+
+
+RECONCILE_MIN_AGE = timedelta(minutes=10)  # não disputa com uma criação/webhook em andamento
+RECONCILE_MAX_AGE = timedelta(days=35)
+REVIEW_KINDS = frozenset({"amount_mismatch", "id_mismatch", "recover_mismatch"})  # divergência: só revisão manual
+
+
+def needs_review(p: Payment) -> bool:
+    return any(e.get("kind") in REVIEW_KINDS for e in p.events or [])
+
+
+def _reconcilable(provider_name: str, now: datetime):
+    return and_(Payment.provider == provider_name, Payment.updated_at < now - RECONCILE_MIN_AGE,
+                Payment.updated_at > now - RECONCILE_MAX_AGE,
+                or_(Payment.status == "pending",
+                    and_(Payment.status == "rejected", Payment.provider_payment_id.is_(None), Payment.method != "subscription")))
+
+
+def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> dict:
+    """Reconciliação periódica (webhook ou resposta de criação perdidos): SÓ consulta o provedor, nunca cria cobrança.
+    Cada pagamento é processado com trava de linha e dados recarregados do banco (registros ocupados são pulados), e as
+    condições são conferidas de novo sob a trava. Créditos só por apply_status com pagamento confirmado. Idempotente."""
+    provider = registry.get_payment()
+    out = {"checked": 0, "recovered": 0, "updated": 0, "errors": 0}
+    if provider.is_mock or not provider.configured():
+        return out
+    ids = list(db.scalars(select(Payment.id).where(_reconcilable(provider.name, utcnow()))
+                          .order_by(Payment.updated_at).limit(limit)))
+    db.rollback()
+    for pid in ids:
+        if deadline is not None and time.monotonic() > deadline:
+            out["stopped"] = True
+            break
+        try:
+            p = db.scalar(select(Payment).where(Payment.id == pid, _reconcilable(provider.name, utcnow()))
+                          .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+            if p is None or needs_review(p):
+                db.rollback()
+                continue
+            out["checked"] += 1
+            before = p.status
+            if p.provider_payment_id is None:
+                if (p.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
+                    db.rollback()
+                    continue
+                found = find_lost_charge(db, p, provider)
+                if not found or found.get("mismatch"):
+                    db.commit()
+                    continue
+                store_checkout(p, found, provider.name, "recovered")
+                db.flush()  # apply_provider_payment recarrega a linha do banco: grava antes o que foi recuperado
+                out["recovered"] += 1
+                apply_provider_payment(db, provider.get_payment(p.provider_payment_id), "reconcile")
+            else:
+                refresh_from_provider(db, p, "reconcile")
+            db.commit()
+        except (ProviderError, ProviderNotConfigured) as e:
+            db.rollback()
+            out["errors"] += 1
+            log.warning("Reconciliação do pagamento %s adiada: %s", pid, e.message)
+            continue
+        out["updated"] += p.status != before
+    stuck = db.scalar(select(func.count()).select_from(WebhookEvent).where(
+        WebhookEvent.provider == provider.name, WebhookEvent.result == "needs_reconciliation")) or 0
+    db.rollback()
+    if stuck:
+        log.error("Há %s webhook(s) do %s aguardando reconciliação manual", stuck, provider.name)
+    out["needs_manual"] = stuck
+    return out
 
 
 # Webhook do Asaas: o que cada resultado significa e como o endpoint responde.

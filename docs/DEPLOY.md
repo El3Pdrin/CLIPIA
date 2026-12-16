@@ -40,7 +40,7 @@ docker compose logs -f api
 A ordem de inicialização é:
 1. `db` e `redis` ficam saudáveis.
 2. `migrate` roda `alembic upgrade head` uma vez.
-3. `api`, `worker` e `beat` sobem.
+3. `api`, `worker`, `worker-billing` (reconciliação de pagamentos, fila `billing`) e `beat` sobem.
 
 Para atualizar a versão, rode `git pull` e depois `docker compose up -d --build`. As migrations rodam automaticamente.
 
@@ -166,6 +166,7 @@ Workers (exigem Redis em `REDIS_URL`). Em desenvolvimento, `CELERY_TASK_ALWAYS_E
 
 ```bash
 celery -A app.workers.celery_app worker -Q default --loglevel INFO
+celery -A app.workers.celery_app worker -Q billing --concurrency 1 --loglevel INFO   # reconciliação de pagamentos
 celery -A app.workers.celery_app beat --loglevel INFO      # agendamentos, publicações, analytics e lotes
 ```
 

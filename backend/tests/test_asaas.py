@@ -26,6 +26,8 @@ class FakeAsaas:
         self.n = 0
         self.down = False      # simula Asaas indisponível (HTTP 500)
         self.hidden = set()    # cobranças que a API responde como 404 (ainda não consultáveis)
+        self.lose = set()      # POST ("/payments" ou "/subscriptions") que cria o recurso e perde a resposta (timeout)
+        self.list_down = False # buscas por externalReference indisponíveis (HTTP 500)
 
     def _id(self, prefix):
         self.n += 1
@@ -46,10 +48,20 @@ class FakeAsaas:
             c = {"id": self._id("cus"), **body}
             self.customers[c["id"]] = c
             return httpx.Response(200, json=c)
+        if path in ("/payments", "/subscriptions") and method == "GET":
+            if self.list_down:
+                return httpx.Response(500, json={"errors": [{"code": "internal_error"}]})
+            ref, items = req.url.params.get("externalReference"), self.payments if path == "/payments" else self.subs
+            st = req.url.params.get("status")
+            return httpx.Response(200, json={"data": [x for x in items.values() if x.get("externalReference") == ref
+                                                      and not x.get("deleted") and (not st or x.get("status") == st)]})
         if path == "/payments" and method == "POST":
             p = {"id": self._id("pay"), "status": "PENDING", "invoiceUrl": "https://sandbox.asaas.com/i/x",
                  "bankSlipUrl": "https://sandbox.asaas.com/b/x" if body["billingType"] == "BOLETO" else None, **body}
             self.payments[p["id"]] = p
+            if path in self.lose:
+                self.lose.discard(path)
+                raise httpx.ReadTimeout("resposta perdida", request=req)
             return httpx.Response(200, json=p)
         if path.startswith("/payments/") and path.endswith("/pixQrCode"):
             return httpx.Response(200, json={"payload": "00020126-PIX", "encodedImage": "aW1n", "expirationDate": "2027-01-01"})
@@ -61,9 +73,12 @@ class FakeAsaas:
             self.payments[pid]["status"] = "CONFIRMED"
             return httpx.Response(200, json=self.payments[pid])
         if path == "/subscriptions" and method == "POST":
-            s = {"id": self._id("sub"), "status": "ACTIVE", **body}
+            s = {"id": self._id("sub"), "status": "ACTIVE", "dateCreated": __import__("datetime").date.today().isoformat(), **body}
             self.subs[s["id"]] = s
             self.add_sub_payment(s["id"])
+            if path in self.lose:
+                self.lose.discard(path)
+                raise httpx.ReadTimeout("resposta perdida", request=req)
             return httpx.Response(200, json=s)
         if path.startswith("/subscriptions/") and path.endswith("/payments"):
             sid = path.split("/")[2]

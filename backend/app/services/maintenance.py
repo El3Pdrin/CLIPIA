@@ -62,3 +62,16 @@ def credit_lots_tick() -> dict:
         overdue = subscriptions.notify_overdue(db)
         db.commit()
     return {"granted": granted, "expired": expired, "synced": synced, "overdue": overdue}
+
+
+def payments_reconcile_tick(deadline: float | None = None) -> dict:
+    """Consulta o gateway para pagamentos/assinaturas cujo webhook ou resposta de criação se perdeu (nunca cria cobrança)."""
+    from app.services import payments, subscriptions
+
+    with SessionLocal() as db:
+        out = {"payments": payments.reconcile(db, deadline=deadline),
+               "subscriptions": subscriptions.reconcile(db, deadline=deadline)}
+    if any(v for k, v in out["payments"].items() if k in ("recovered", "updated")) or out["subscriptions"].get("charges_applied"):
+        log.info("Reconciliação de pagamentos: %s", out)
+    return out
+

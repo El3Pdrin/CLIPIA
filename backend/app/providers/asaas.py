@@ -4,11 +4,11 @@ Referências (documentação oficial https://docs.asaas.com):
 - Autenticação: header `access_token` + `User-Agent` (obrigatório em contas criadas a partir de 13/06/2024).
 - Clientes: POST /v3/customers (name, cpfCnpj obrigatórios); GET /v3/customers?externalReference=... evita duplicar.
 - Cobranças: POST /v3/payments (customer, billingType PIX|CREDIT_CARD|BOLETO, value, dueDate, externalReference);
-  GET /v3/payments/{id}; Pix: GET /v3/payments/{id}/pixQrCode (payload, encodedImage). Cartão e boleto são pagos
+  GET /v3/payments/{id}; GET /v3/payments?externalReference=... (recupera cobrança cuja resposta se perdeu); Pix: GET /v3/payments/{id}/pixQrCode (payload, encodedImage). Cartão e boleto são pagos
   na página do Asaas (invoiceUrl / bankSlipUrl): dados de cartão nunca passam pelo CLIPIA.
 - Assinaturas: POST /v3/subscriptions (cycle MONTHLY|YEARLY, nextDueDate, externalReference);
   PUT /v3/subscriptions/{id} (value, updatePendingPayments); DELETE /v3/subscriptions/{id};
-  GET /v3/subscriptions/{id}/payments. Cobranças de assinatura trazem o campo `subscription`.
+  GET /v3/subscriptions/{id}/payments; GET /v3/subscriptions?externalReference=... (sem removidas). Cobranças de assinatura trazem o campo `subscription`.
 - Webhooks: token enviado no header `asaas-access-token`; entrega "ao menos uma vez" (deduplicar pelo id do evento).
 - Status: CONFIRMED (pago, saldo ainda não disponível) e RECEIVED (recebido) = pago.
 - Sandbox: POST /v3/sandbox/payment/{id}/confirm simula a confirmação (somente ASAAS_ENV=sandbox).
@@ -113,11 +113,25 @@ class AsaasProvider(PaymentProvider):
             "description": f"{get_settings().BRAND_NAME} - {package['name']} ({package['credits']} créditos)"[:500],
             "externalReference": str(payment.id),
         })
+        return self._checkout_data({**d, "billingType": d.get("billingType") or billing})
+
+    def _checkout_data(self, d: dict) -> dict:
         out = {"provider_payment_id": str(d["id"]), "provider_status": d.get("status"), "checkout_url": d.get("invoiceUrl"),
-               "bank_slip_url": d.get("bankSlipUrl")}
-        if billing == "PIX":
+               "bank_slip_url": d.get("bankSlipUrl"), "amount": d.get("value"), "billing_type": d.get("billingType")}
+        if d.get("billingType") == "PIX":
             q = self._call("GET", f"/payments/{d['id']}/pixQrCode", "Falha ao gerar o QR Code Pix no Asaas")
             out["pix_qr_code"], out["pix_qr_code_base64"] = q.get("payload"), q.get("encodedImage")
+        return out
+
+    def find_payment_by_reference(self, reference: str) -> dict | None:
+        """Cobrança já criada para este registro local (resposta da criação perdida). Nunca cria nada."""
+        d = self._call("GET", "/payments", "Falha ao consultar cobrança no Asaas",
+                       params={"externalReference": reference, "limit": 10})
+        live = [p for p in d.get("data") or [] if not p.get("deleted") and p.get("externalReference") == reference]
+        if not live:
+            return None
+        out = self._checkout_data(live[0])
+        out["duplicates"] = [str(p["id"]) for p in live[1:]]
         return out
 
     def get_payment(self, provider_payment_id):
@@ -154,6 +168,38 @@ class AsaasProvider(PaymentProvider):
         first = self.first_subscription_payment(str(d["id"]))
         return {"provider_subscription_id": str(d["id"]), "provider_status": d.get("status"),
                 "checkout_url": (first or {}).get("invoiceUrl"), "first_payment_id": (first or {}).get("id")}
+
+    def find_subscription_by_reference(self, reference: str, created_since=None) -> dict | None:
+        """Assinatura ATIVA criada para este registro local (resposta da criação perdida). Nunca cria nada.
+        O registro local é reaproveitado entre assinaturas do mesmo usuário: só valem assinaturas ACTIVE, não removidas
+        e criadas a partir de `created_since` (data da tentativa). Mais de uma candidata = ambígua (revisão manual)."""
+        d = self._call("GET", "/subscriptions", "Falha ao consultar assinatura no Asaas",
+                       params={"externalReference": reference, "status": "ACTIVE", "limit": 10})
+        live = []
+        for x in d.get("data") or []:
+            if x.get("deleted") or str(x.get("status") or "").upper() != "ACTIVE" or x.get("externalReference") != reference:
+                continue
+            if created_since is not None:
+                created = str(x.get("dateCreated") or "")[:10]
+                if not created or created < created_since.isoformat():
+                    continue
+            live.append(x)
+        if not live:
+            return None
+        if len(live) > 1:
+            return {"ambiguous": True, "ids": sorted(str(x["id"]) for x in live)}
+        s, first = live[0], self.first_subscription_payment(str(live[0]["id"]))
+        return {"provider_subscription_id": str(s["id"]), "provider_status": s.get("status"), "amount": s.get("value"),
+                "cycle": s.get("cycle"), "checkout_url": (first or {}).get("invoiceUrl")}
+
+    def list_subscription_charges(self, provider_subscription_id: str) -> list[dict]:
+        """Cobranças da assinatura no Asaas (reconciliação: renovações cujo webhook se perdeu)."""
+        d = self._call("GET", f"/subscriptions/{provider_subscription_id}/payments", "Falha ao consultar cobranças da assinatura",
+                       params={"limit": 100})
+        return [{"id": str(p["id"]), "subscription_id": provider_subscription_id,
+                 "status": normalize_status(p.get("status"), bool(p.get("deleted"))), "provider_status": p.get("status"),
+                 "transaction_amount": p.get("value"), "due_date": p.get("dueDate")}
+                for p in d.get("data") or [] if p.get("id")]
 
     def first_subscription_payment(self, provider_subscription_id: str) -> dict | None:
         d = self._call("GET", f"/subscriptions/{provider_subscription_id}/payments", "Falha ao consultar cobranças da assinatura")

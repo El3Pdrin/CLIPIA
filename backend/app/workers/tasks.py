@@ -28,6 +28,31 @@ def credit_lots_task() -> dict:
     return maintenance.credit_lots_tick()
 
 
+RECONCILE_LOCK = "lock:payments.reconcile"
+RECONCILE_BUDGET_SECONDS = 600  # a rodada para de pegar registros novos após 10 min (o restante fica para a próxima)
+
+
+@celery_app.task(name="payments.reconcile", soft_time_limit=900, time_limit=1200)
+def payments_reconcile_task() -> dict:
+    """Uma rodada por vez (trava no Redis com expiração): rodadas atrasadas ou reentregues não rodam em paralelo."""
+    import time
+    import uuid
+
+    import redis
+
+    from app.core.config import get_settings
+
+    r = redis.Redis.from_url(get_settings().REDIS_URL, socket_connect_timeout=2, socket_timeout=5)
+    token = uuid.uuid4().hex
+    if not r.set(RECONCILE_LOCK, token, nx=True, ex=1200):
+        return {"skipped": "outra rodada em andamento"}
+    try:
+        return maintenance.payments_reconcile_tick(deadline=time.monotonic() + RECONCILE_BUDGET_SECONDS)
+    finally:
+        if r.get(RECONCILE_LOCK) == token.encode():
+            r.delete(RECONCILE_LOCK)
+
+
 @celery_app.task(name="youtube.sync_channels")
 def youtube_sync_task() -> int:
     from app.services import youtube

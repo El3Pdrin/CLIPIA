@@ -75,6 +75,18 @@ services:
       redis:
         condition: service_healthy
 
+  worker-billing:
+    # Reconciliação de pagamentos (fila "billing"): separada dos renders para nunca bloquear a geração de vídeos.
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "billing", "--concurrency", "1", "--loglevel", "INFO"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
   beat:
     <<: *backend
     command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel", "INFO", "--schedule", "/data/work/celerybeat-schedule"]
