@@ -3,9 +3,17 @@ import tempfile
 import uuid
 
 _tmp = tempfile.mkdtemp(prefix="clipia-tests-")
+# Opcional (FASE 2): TEST_DATABASE_URL=postgresql+psycopg://...@127.0.0.1:porta/banco roda a suíte num PostgreSQL local.
+# O banco é APAGADO e recriado a cada teste: só endereços locais são aceitos (nunca um banco compartilhado ou de produção).
+_test_db = os.environ.get("TEST_DATABASE_URL", "").strip()
+if _test_db:
+    from urllib.parse import urlsplit
+
+    if not _test_db.startswith("postgresql") or urlsplit(_test_db).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError("TEST_DATABASE_URL deve ser um PostgreSQL local (127.0.0.1/localhost)")
 os.environ.update({
     "ENV": "test",
-    "DATABASE_URL": f"sqlite:///{_tmp}/test.db",
+    "DATABASE_URL": _test_db or f"sqlite:///{_tmp}/test.db",
     "CELERY_TASK_ALWAYS_EAGER": "true",
     "FFMPEG_DISABLED": "true",
     "AI_PROVIDER_MODE": "mock",

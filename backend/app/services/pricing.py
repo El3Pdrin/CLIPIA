@@ -72,7 +72,9 @@ def _overrides() -> dict:
         try:
             cur = raw.cursor()
             cur.execute("SELECT key, value FROM app_settings")
-            data = {k: (json.loads(v) if isinstance(v, str) else v) for k, v in cur.fetchall()}
+            # SQLite devolve o JSON como texto; o PostgreSQL já devolve o valor decodificado (inclusive strings simples).
+            raw_json = engine.dialect.name == "sqlite"
+            data = {k: (json.loads(v) if raw_json and isinstance(v, str) else v) for k, v in cur.fetchall()}
             cur.close()
         finally:
             raw.close()

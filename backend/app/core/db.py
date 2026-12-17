@@ -12,7 +12,8 @@ engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
     future=True,
-    connect_args={"check_same_thread": False, "timeout": 30} if _is_sqlite else {},
+    # PostgreSQL: sessão sempre em UTC, para que datas de vencimento e de ciclo não dependam do timezone do servidor.
+    connect_args={"check_same_thread": False, "timeout": 30} if _is_sqlite else {"options": "-c timezone=UTC"},
 )
 
 if _is_sqlite:  # usado apenas em testes locais
