@@ -451,6 +451,8 @@ def apply_charge(db: Session, info: dict, source: str) -> Payment | None:
         if sub.status in ("pending", "past_due"):
             sub.status = "active"
         _event(sub, "charge_approved", payment_id=str(p.id))
+    elif done == "refunded":
+        _undo_cycle(db, sub, p, months)
     elif p.status == "rejected" and not valid:
         if not any(e.get("kind") == "rejection_ignored" for e in p.events or []):  # evento atrasado/excluído: só registra
             payments._event(p, "rejection_ignored", reason="deleted" if deleted else "superseded" if superseded else "canceled",
@@ -500,6 +502,36 @@ def _reprice_for_pending_plan(db: Session, sub: Subscription, p: Payment, amount
     return True
 
 
+def _cycle_end(p: Payment, months: int) -> datetime | None:
+    return add_months(datetime.combine(p.due_date, time.min, tzinfo=UTC), months) if p.due_date else None
+
+
+def _undo_cycle(db: Session, sub: Subscription, p: Payment, months: int) -> None:
+    """E7 (decisão D3: desfazer o ciclo): estorno ou chargeback de uma cobrança da assinatura retira o período pago
+    por ela. O fim do período volta ao maior entre o início desse ciclo e o fim dos ciclos ainda pagos; se já passou,
+    a assinatura fica past_due e segue a tolerância normal (o acesso depende da próxima cobrança)."""
+    end = _aware(sub.current_period_end)
+    start = datetime.combine(p.due_date, time.min, tzinfo=UTC) if p.due_date else (add_months(end, -months) if end else None)
+    if end is None or start is None:
+        return
+    paid_ends = [e for q in db.scalars(select(Payment).where(
+        Payment.subscription_id == sub.id, Payment.method == "subscription", Payment.status == "approved", Payment.id != p.id))
+        if (e := _cycle_end(q, 12 if q.billing_cycle == "annual" else 1))]
+    new_end = max([start, *paid_ends])
+    if new_end >= end:
+        return  # outro ciclo pago já cobre o período: nada a desfazer
+    sub.current_period_end = new_end
+    _event(sub, "cycle_reverted", payment_id=str(p.id), previous_end=end.isoformat(), period_end=new_end.isoformat())
+    audit(db, actor_id=None, action="subscription.cycle_reverted", target_type="subscription", target_id=sub.id,
+          data={"payment_id": str(p.id), "previous_end": end.isoformat(), "period_end": new_end.isoformat()})
+    if sub.status == "active" and new_end <= utcnow():
+        sub.status = "past_due"
+        _event(sub, "charge_reversed", payment_id=str(p.id))
+        notify(db, sub.user_id, "subscription_past_due", "Pagamento da assinatura estornado",
+               "O pagamento do período atual foi estornado. Regularize para manter seus créditos mensais.", "/app/creditos",
+               dedupe_key=f"subscription_past_due:{p.id}:reversed")
+
+
 def _charge_superseded(db: Session, sub: Subscription, p: Payment, months: int) -> bool:
     """Cobrança de um ciclo já coberto: o período pago vai além do ciclo dela, ou um ciclo igual/posterior já foi pago.
     Uma cobrança assim, se vencida/excluída depois (webhook atrasado, fora de ordem), não é inadimplência."""
@@ -515,11 +547,16 @@ def _charge_superseded(db: Session, sub: Subscription, p: Payment, months: int) 
 
 
 def _open_delinquency(db: Session, sub: Subscription) -> bool:
-    """Existe cobrança vencida válida (não excluída, não superada) desta assinatura?"""
+    """Existe cobrança vencida válida (não excluída, não superada) ou estornada sem ciclo pago que a cubra (E7)?"""
     db.flush()
     for q in db.scalars(select(Payment).where(Payment.subscription_id == sub.id, Payment.method == "subscription",
-                                              Payment.status == "rejected")):
+                                              Payment.status.in_(("rejected", "refunded")))):
         months = 12 if q.billing_cycle == "annual" else 1
+        if q.status == "refunded":
+            end = _aware(sub.current_period_end)
+            if end is not None and end <= utcnow():
+                return True  # período desfeito pelo estorno e ainda não pago de novo
+            continue
         if not any(e.get("kind") == "rejection_ignored" for e in q.events or []) and not _charge_superseded(db, sub, q, months):
             return True
     return False
@@ -899,6 +936,8 @@ def _apply_upgrade(db: Session, ch: SubscriptionChange, p: Payment) -> bool:
         notify(db, sub.user_id, "subscription_upgrade_failed", "Upgrade não aplicado",
                "Sua assinatura mudou antes da confirmação do pagamento, por isso o upgrade não foi aplicado. "
                "O valor pago será devolvido.", "/app/creditos", dedupe_key=f"upgrade_stale:{ch.id}")
+        # D4: pagamento de um upgrade que não pode mais ser aplicado (duplicado ou fora do ciclo): devolução total
+        payments.refund_duplicate(db, p, f"upgrade {ch.id} não aplicado")
         return False
     sub.plan_id, sub.monthly_credits, sub.amount_cents = ch.to_plan_id, ch.to_monthly_credits, ch.to_amount_cents
     sub.pending_plan_id = sub.pending_plan_effective_at = None
@@ -929,11 +968,48 @@ def _revert_upgrade(db: Session, ch: SubscriptionChange) -> None:
         ch.provider_synced = True
 
 
+def discard_duplicate_upgrade_charge(db: Session, p: Payment, provider) -> bool:
+    """P10: cobrança de upgrade recuperada (resposta perdida) de uma operação já substituída por outra (pendente ou
+    aplicada) e AINDA NÃO PAGA: é removida no gateway para não haver duas cobranças pagáveis. Não faz commit.
+    Falha na remoção: segue pendente (se for paga, o upgrade fica stale e o valor é devolvido)."""
+    if p.method != "upgrade" or p.status != "pending" or not p.provider_payment_id:
+        return False
+    ch = db.scalar(select(SubscriptionChange).where(SubscriptionChange.payment_id == p.id))
+    if ch is None or ch.status == "pending":
+        return False
+    newer = db.scalar(select(SubscriptionChange.id).where(
+        SubscriptionChange.subscription_id == ch.subscription_id, SubscriptionChange.id != ch.id,
+        SubscriptionChange.status.in_(("pending", "applied")), SubscriptionChange.created_at >= ch.created_at).limit(1))
+    if newer is None:
+        return False
+    try:
+        info = provider.get_payment(p.provider_payment_id)
+        if info.get("status") != "pending":
+            return False  # já paga/vencida: segue o fluxo normal (paga → stale → devolução)
+        if not provider.delete_payment(p.provider_payment_id):
+            return False
+    except Exception as e:  # noqa: BLE001
+        log.warning("Upgrade %s: cobrança duplicada não removida (%s)", ch.id, payments.safe_error(e))
+        return False
+    p.status = "rejected"
+    payments._event(p, "deleted_duplicate", replaced_by=str(newer))
+    audit(db, actor_id=None, action="payment.duplicate_deleted", target_type="payment", target_id=p.id,
+          data={"change_id": str(ch.id), "replaced_by": str(newer), "provider_payment_id": p.provider_payment_id})
+    return True
+
+
 def apply_upgrade_status(db: Session, p: Payment, new: str) -> str | None:
     """Transições do pagamento do upgrade (chamado por payments.apply_status). Não faz commit."""
     from app.services.payments import reverse_granted_credits
 
     ch = db.scalar(select(SubscriptionChange).where(SubscriptionChange.payment_id == p.id).with_for_update())
+    if new == "approved" and p.status == "refunded":
+        # E6: estorno do upgrade negado ou chargeback revertido. O upgrade já foi desfeito: reaplicar no meio de outro
+        # ciclo não é seguro sem análise — o pagamento volta a valer e vai para a fila manual (sem créditos automáticos).
+        p.status = "approved"
+        payments._event(p, "reapproved_after_refund")
+        payments.to_manual(db, Payment, p, "upgrade pago novamente após estorno: reaplicar ou devolver")
+        return "approved"
     if new == "approved" and p.status in ("pending", "rejected"):
         p.status, p.approved_at = "approved", utcnow()
         if ch:
@@ -1218,6 +1294,48 @@ def _review_orphan(db: Session, sub: Subscription, psid: str, reason: str, out: 
     out["orphans_review"] = out.get("orphans_review", 0) + 1
 
 
+def _registered_paid(db: Session, sub: Subscription) -> bool:
+    """A assinatura registrada está em vigor e tem cobrança paga (o cliente já está coberto por ela)."""
+    return sub.status in ("active", "past_due") and db.scalar(select(Payment.id).where(
+        Payment.subscription_id == sub.id, Payment.method == "subscription", Payment.status == "approved").limit(1)) is not None
+
+
+def _refund_paid_orphan(db: Session, sub: Subscription, provider, psid: str, charges: list[dict], out: dict) -> bool:
+    """D4: assinatura órfã PAGA enquanto a registrada já está paga = cobrança em duplicidade comprovada.
+    Cancela a órfã (com confirmação) e estorna TOTALMENTE cada cobrança paga dela, uma única vez cada.
+    Sem prova (registrada não paga), flag desligado, boleto ou qualquer falha → False (revisão manual)."""
+    from app.core.config import get_settings
+
+    if not get_settings().ASAAS_AUTO_REFUND or not _registered_paid(db, sub):
+        return False
+    paid = [c for c in charges if c.get("status") == "approved"]
+    if any(str(c.get("billing_type") or "").upper() == "BOLETO" for c in paid):
+        return False
+    if not cancel_confirmed(provider, psid):  # nada de estornar com a órfã ainda gerando cobranças
+        return False
+    _event(sub, "orphan_canceled", provider_subscription_id=psid, reason="paid_duplicate")
+    done = {cid for e in sub.events or [] if e.get("kind") == "orphan_refunded" for cid in (e.get("charges") or [])}
+    refunded, failed = [], []
+    for c in paid:
+        if c["id"] in done:
+            continue
+        try:
+            provider.refund_payment(c["id"], f"Devolução automática CLIPIA: assinatura duplicada {psid}")
+            refunded.append(c["id"])
+        except Exception as e:  # noqa: BLE001
+            failed.append(c["id"])
+            log.error("Estorno da cobrança %s da assinatura órfã %s falhou: %s", c["id"], psid, payments.safe_error(e))
+    if refunded:
+        _event(sub, "orphan_refunded", provider_subscription_id=psid, charges=refunded)
+    audit(db, actor_id=None, action="subscription.orphan_refunded", target_type="subscription", target_id=sub.id,
+          data={"provider_subscription_id": psid, "refunded": refunded, "failed": failed,
+                "amount": sum(float(c.get("transaction_amount") or 0) for c in paid if c["id"] in refunded)})
+    out["orphans_refunded"] = out.get("orphans_refunded", 0) + len(refunded)
+    if failed:
+        _review_orphan(db, sub, psid, "refund_failed", out)
+    return True
+
+
 def _scan_orphans(db: Session, sub: Subscription, provider, out: dict) -> None:
     """Assinaturas ATIVAS no gateway com a referência deste registro que NÃO são a registrada.
     Cancela (com confirmação) só as criadas nas tentativas recentes e sem nenhum pagamento; o resto vai para revisão.
@@ -1230,8 +1348,11 @@ def _scan_orphans(db: Session, sub: Subscription, provider, out: dict) -> None:
         psid = x["id"]
         if any(e.get("kind") == "needs_review" and psid in (e.get("ids") or []) for e in sub.events or []):
             continue
-        paid = any(c.get("status") in ("approved", "refunded") for c in provider.list_subscription_charges(psid))
+        charges = provider.list_subscription_charges(psid)
+        paid = any(c.get("status") in ("approved", "refunded", "refund_pending") for c in charges)
         recent = since is not None and x.get("date_created") and x["date_created"] >= since.isoformat()
+        if paid and _refund_paid_orphan(db, sub, provider, psid, charges, out):
+            continue
         if paid or not recent:
             _review_orphan(db, sub, psid, "paid" if paid else "outside_attempt_window", out)
             continue

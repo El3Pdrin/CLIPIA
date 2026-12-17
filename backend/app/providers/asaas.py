@@ -25,16 +25,21 @@ from app.providers.base import PaymentProvider
 
 BILLING_TYPES = {"pix": "PIX", "card": "CREDIT_CARD", "boleto": "BOLETO"}
 PAID = {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}
-REVERSED = {"REFUNDED", "REFUND_REQUESTED", "REFUND_IN_PROGRESS", "CHARGEBACK_REQUESTED", "CHARGEBACK_DISPUTE",
-            "AWAITING_CHARGEBACK_REVERSAL"}
+# E6: só o estorno concluído e o chargeback aberto (valor retido pela adquirente) retiram créditos.
+REVERSED = {"REFUNDED", "CHARGEBACK_REQUESTED", "CHARGEBACK_DISPUTE"}
+# Em andamento, sem efeito nos créditos: o estorno pode ser negado/cancelado (PAYMENT_REFUND_DENIED) e a disputa vencida
+# (AWAITING_CHARGEBACK_REVERSAL) termina em PAYMENT_CONFIRMED/RECEIVED, conforme a documentação do Asaas.
+REVERSAL_PENDING = {"REFUND_REQUESTED", "REFUND_IN_PROGRESS", "AWAITING_CHARGEBACK_REVERSAL"}
 UNPAID = {"OVERDUE"}
 
 
 def normalize_status(raw: str | None, deleted: bool = False) -> str:
-    """Status do Asaas → status interno (approved | pending | rejected | refunded)."""
+    """Status do Asaas → status interno (approved | pending | rejected | refunded | refund_pending)."""
     st = str(raw or "").upper()
     if st in REVERSED:
         return "refunded"
+    if st in REVERSAL_PENDING:
+        return "refund_pending"
     if st in PAID:
         return "approved"
     if deleted or st in UNPAID:
@@ -215,7 +220,8 @@ class AsaasProvider(PaymentProvider):
                        params={"limit": 100})
         return [{"id": str(p["id"]), "subscription_id": provider_subscription_id,
                  "status": normalize_status(p.get("status"), bool(p.get("deleted"))), "provider_status": p.get("status"),
-                 "transaction_amount": p.get("value"), "due_date": p.get("dueDate"), "deleted": bool(p.get("deleted"))}
+                 "transaction_amount": p.get("value"), "due_date": p.get("dueDate"), "deleted": bool(p.get("deleted")),
+                 "billing_type": p.get("billingType")}
                 for p in d.get("data") or [] if p.get("id")]
 
     def first_subscription_payment(self, provider_subscription_id: str) -> dict | None:
@@ -245,6 +251,18 @@ class AsaasProvider(PaymentProvider):
         return {"id": info["id"], "subscription_id": info["subscription_id"], "status": info["status"],
                 "provider_status": info["provider_status"], "transaction_amount": info["transaction_amount"],
                 "due_date": info.get("due_date"), "deleted": info.get("deleted", False)}
+
+    # ---------- devolução (documentação: POST /v3/payments/{id}/refund e DELETE /v3/payments/{id})
+    def refund_payment(self, provider_payment_id: str, description: str) -> dict:
+        """Estorno total (sem `value`) de cobrança Pix ou cartão paga. Boleto tem fluxo próprio que depende do pagador
+        (POST /payments/{id}/bankSlip/refund): não é feito automaticamente — vai para revisão manual."""
+        d = self._call("POST", f"/payments/{provider_payment_id}/refund", "Falha ao estornar a cobrança no Asaas",
+                       json={"description": description[:500]})
+        return {"id": str(d.get("id") or provider_payment_id), "provider_status": d.get("status")}
+
+    def delete_payment(self, provider_payment_id: str) -> bool:
+        d = self._call("DELETE", f"/payments/{provider_payment_id}", "Falha ao remover a cobrança no Asaas")
+        return bool(d.get("deleted"))
 
     # ---------- somente Sandbox
     def sandbox_confirm(self, provider_payment_id: str) -> None:

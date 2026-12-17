@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     ASAAS_USER_AGENT: str = "CLIPIA/1.0"
     # Trava de segurança: pagamentos reais (ASAAS_ENV=production) só com liberação explícita.
     ASAAS_ALLOW_PRODUCTION: bool = False
+    # D4: estorno automático SÓ de valor pago em duplicidade comprovada (upgrade que não pôde ser aplicado, assinatura
+    # órfã paga com a assinatura registrada já paga). Boleto ou falha no estorno → fila manual. false = sempre manual.
+    ASAAS_AUTO_REFUND: bool = True
     MERCADOPAGO_WEBHOOK_SECRET: str | None = None
     MERCADOPAGO_API_BASE: str = "https://api.mercadopago.com"
 

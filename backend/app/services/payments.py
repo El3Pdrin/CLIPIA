@@ -307,12 +307,26 @@ def apply_status(db: Session, p: Payment, new: str, amount, provider_status, sou
         return None
     if changed:  # consultas repetidas sem mudança não apagam o histórico (limite de 50 eventos)
         _event(p, "status", status=provider_status, source=source)
+    if new == "refund_pending":
+        # E6: estorno pedido/em processamento ou disputa de chargeback vencida: nada muda até o desfecho
+        if changed:
+            _event(p, "refund_pending", status=provider_status, source=source)
+        return None
     if p.method == "upgrade":
         from app.services import subscriptions
 
         return subscriptions.apply_upgrade_status(db, p, new)
     sub = p.method == "subscription"
     what = f"assinatura {p.package_id}" if sub else f"pacote {p.package_id}"
+    if new == "approved" and p.status == "refunded":
+        # E6: estorno negado/cancelado ou chargeback revertido (disputa vencida): o pagamento volta a valer e os
+        # créditos retirados no estorno são devolvidos uma única vez
+        p.status = "approved"
+        back = regrant_reversed_credits(db, p)
+        notify(db, p.user_id, "payment_approved", "Pagamento confirmado novamente",
+               f"{back} créditos devolvidos ao seu saldo." if back else "O pagamento voltou a ser confirmado.",
+               "/app/creditos", dedupe_key=f"payment_reapproved:{p.id}:{_rounds(p)}")
+        return "approved"
     if new == "approved" and p.status in ("pending", "rejected"):
         p.status, p.approved_at = "approved", utcnow()
         if sub:
@@ -344,19 +358,92 @@ def apply_status(db: Session, p: Payment, new: str, amount, provider_status, sou
     return None
 
 
+def _rounds(p: Payment) -> int:
+    """Quantas vezes o pagamento voltou a valer depois de um estorno (cada rodada tem chaves próprias)."""
+    return sum(1 for e in p.events or [] if e.get("kind") == "regranted")
+
+
+def _credit_sum(db: Session, p: Payment, *conds) -> int:
+    return int(db.scalar(select(func.coalesce(func.sum(CreditTransaction.amount), 0)).where(
+        CreditTransaction.payment_id == p.id, *conds)) or 0)
+
+
 def reverse_granted_credits(db: Session, p: Payment) -> None:
-    """Remove somente o que este pagamento de fato concedeu (plano anual/upgrade: ciclos já liberados)."""
-    granted = int(db.scalar(select(func.coalesce(func.sum(CreditTransaction.amount), 0)).where(
-        CreditTransaction.payment_id == p.id, CreditTransaction.amount > 0,
-        CreditTransaction.type.in_(("purchase", "subscription")))) or 0)
-    tx = credits.debit_credits(db, user_id=p.user_id, amount=granted, key=f"payment:{p.id}:chargeback", type_="chargeback",
+    """Remove somente o que este pagamento de fato concedeu e ainda não foi retirado (plano anual/upgrade: ciclos
+    já liberados; estorno repetido depois de uma devolução: só o que foi devolvido)."""
+    net = _credit_sum(db, p, CreditTransaction.type.in_(("purchase", "subscription", "chargeback")))
+    n = _rounds(p)
+    key = f"payment:{p.id}:chargeback" + (f":{n}" if n else "")
+    tx = credits.debit_credits(db, user_id=p.user_id, amount=net, key=key, type_="chargeback",
                                description=f"Estorno do pagamento {p.id}", allow_partial=True, prefer_payment_id=p.id,
-                               payment_id=p.id, is_test=p.is_test) if granted else None
+                               payment_id=p.id, is_test=p.is_test) if net > 0 else None
     debited = -tx.amount if tx else 0
-    if debited < granted:
-        _event(p, "chargeback_shortfall", missing=granted - debited)
+    if debited < max(net, 0):
+        _event(p, "chargeback_shortfall", missing=net - debited)
         audit(db, actor_id=None, action="payment.chargeback_shortfall", target_type="payment", target_id=p.id,
-              data={"missing_credits": granted - debited})
+              data={"missing_credits": net - debited})
+
+
+def regrant_reversed_credits(db: Session, p: Payment) -> int:
+    """E6: devolve exatamente o que os estornos deste pagamento retiraram (nunca mais do que foi concedido)."""
+    removed = -_credit_sum(db, p, CreditTransaction.type == "chargeback")
+    back = _credit_sum(db, p, CreditTransaction.idempotency_key.like(f"payment:{p.id}:regrant:%"))
+    amount = removed - back
+    n = _rounds(p)
+    _event(p, "regranted", credits=max(amount, 0))
+    audit(db, actor_id=None, action="payment.reapproved", target_type="payment", target_id=p.id,
+          data={"credits_returned": max(amount, 0)})
+    if amount <= 0:
+        return 0
+    sub = p.method == "subscription"
+    days = pricing.value("ADDON_CREDITS_VALID_DAYS")
+    expires = (p.approved_at or utcnow()) + timedelta(days=days) if not sub and days else None
+    credits.add_credits(db, user_id=p.user_id, amount=amount, key=f"payment:{p.id}:regrant:{n}",
+                        type_="subscription" if sub else "purchase", source="subscription" if sub else "addon",
+                        description=f"Pagamento {p.id} confirmado novamente: créditos devolvidos"[:300],
+                        expires_at=expires, subscription_id=p.subscription_id if sub else None,
+                        payment_id=p.id, is_test=p.is_test)
+    return amount
+
+
+# ---------- D4: devolução automática de valor pago em duplicidade comprovada
+def _refund_manual(db: Session, p: Payment, reason: str) -> str:
+    _event(p, "refund_manual", reason=reason[:200])
+    to_manual(db, Payment, p, f"devolução manual: {reason}")
+    return "manual"
+
+
+def refund_duplicate(db: Session, p: Payment, reason: str) -> str:
+    """Estorna TOTALMENTE uma cobrança paga em duplicidade comprovada (chamador garante a prova). Não faz commit.
+    Idempotente (uma única solicitação por pagamento), auditado, nunca mais que o valor pago (estorno total, sem valor).
+    Boleto, flag desligado, gateway sem suporte ou falha → fila manual. Créditos só mudam com o webhook REFUNDED.
+    Retorna 'requested' | 'manual' | 'skipped'."""
+    if any(e.get("kind") in ("refund_requested", "refund_manual") for e in p.events or []):
+        return "skipped"
+    if p.status != "approved" or not p.provider_payment_id:
+        return "skipped"
+    provider = registry.get_payment()
+    if not get_settings().ASAAS_AUTO_REFUND:
+        return _refund_manual(db, p, f"{reason}; estorno automático desligado")
+    if p.provider != provider.name:
+        return _refund_manual(db, p, f"{reason}; pagamento de outro gateway")
+    if billing_of(p) == "BOLETO":
+        return _refund_manual(db, p, f"{reason}; boleto exige dados bancários do pagador")
+    try:
+        r = provider.refund_payment(p.provider_payment_id, f"Devolução automática CLIPIA: {reason}")
+    except NotImplementedError:
+        return _refund_manual(db, p, f"{reason}; gateway sem estorno automático")
+    except Exception as e:  # noqa: BLE001 - nada estornado com certeza: revisão humana (nunca tenta de novo sozinho)
+        log.error("Estorno automático do pagamento %s falhou: %s", p.id, safe_error(e))
+        audit(db, actor_id=None, action="payment.refund_failed", target_type="payment", target_id=p.id,
+              data={"reason": reason[:200], "error": safe_error(e)[:300]})
+        return _refund_manual(db, p, f"{reason}; falha no estorno ({type(e).__name__})")
+    _event(p, "refund_requested", reason=reason[:200], provider_status=r.get("provider_status"))
+    audit(db, actor_id=None, action="payment.refund_requested", target_type="payment", target_id=p.id,
+          data={"reason": reason[:200], "amount_cents": p.amount_cents, "provider_payment_id": p.provider_payment_id,
+                "provider_status": r.get("provider_status")})
+    log.warning("Pagamento %s: estorno automático solicitado (%s)", p.id, reason)
+    return "requested"
 
 
 def refresh_from_provider(db: Session, p: Payment, source: str = "poll") -> Payment:
@@ -523,7 +610,12 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                     _event(p, "reopened", source="reconcile")
                 db.flush()  # apply_provider_payment recarrega a linha do banco: grava antes o que foi recuperado
                 out["recovered"] += 1
-                apply_provider_payment(db, provider.get_payment(p.provider_payment_id), "reconcile")
+                from app.services import subscriptions
+
+                if subscriptions.discard_duplicate_upgrade_charge(db, p, provider):
+                    out["duplicates_deleted"] = out.get("duplicates_deleted", 0) + 1
+                else:
+                    apply_provider_payment(db, provider.get_payment(p.provider_payment_id), "reconcile")
             else:
                 refresh_from_provider(db, p, "reconcile")
             db.commit()

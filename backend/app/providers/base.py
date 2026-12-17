@@ -125,6 +125,15 @@ class PaymentProvider(Provider):
     def cancel_subscription(self, provider_subscription_id: str) -> None:
         raise NotImplementedError
 
+    # Devolução de valores (somente onde o gateway documenta a operação; sem suporte = revisão manual)
+    def refund_payment(self, provider_payment_id: str, description: str) -> dict:
+        """Estorno TOTAL de uma cobrança paga. Retorna {id, provider_status}. O resultado final chega pelo webhook."""
+        raise NotImplementedError
+
+    def delete_payment(self, provider_payment_id: str) -> bool:
+        """Remove uma cobrança AINDA NÃO PAGA (não é estorno). Retorna True se o gateway confirmou a remoção."""
+        raise NotImplementedError
+
     def get_subscription_charge(self, charge_id: str) -> dict:
         """Retorna {id, subscription_id, status (approved|pending|rejected|refunded), transaction_amount}."""
         raise NotImplementedError

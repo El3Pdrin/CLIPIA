@@ -32,6 +32,7 @@ class FakeAsaas:
         self.invoice_down = False  # faturas da assinatura indisponíveis (HTTP 500) depois da assinatura criada
         self.unlisted = set()  # assinaturas ainda invisíveis na busca por externalReference (atraso do gateway)
         self.sticky = set()    # assinaturas cujo DELETE responde 200 mas não surte efeito
+        self.refund_fail = False  # estorno recusado (HTTP 400, ex.: saldo insuficiente)
 
     def _id(self, prefix):
         self.n += 1
@@ -72,6 +73,19 @@ class FakeAsaas:
             if self.qr_down:
                 return httpx.Response(404, json={"errors": [{"code": "not_found"}]})
             return httpx.Response(200, json={"payload": "00020126-PIX", "encodedImage": "aW1n", "expirationDate": "2027-01-01"})
+        if path.startswith("/payments/") and path.endswith("/refund") and method == "POST":
+            if self.refund_fail:
+                return httpx.Response(400, json={"errors": [{"code": "invalid_action", "description": "Saldo insuficiente"}]})
+            p = self.payments[path.split("/")[2]]
+            p["status"] = "REFUND_REQUESTED"  # o desfecho (REFUNDED) chega depois, pelo webhook
+            return httpx.Response(200, json=p)
+        if path.startswith("/payments/") and method == "DELETE":
+            p = self.payments[path.split("/")[2]]
+            ok = p.get("status") == "PENDING"
+            if ok:
+                p["deleted"] = True
+            return httpx.Response(200 if ok else 400, json={"deleted": ok, "id": p["id"]} if ok
+                                  else {"errors": [{"code": "invalid_action"}]})
         if path.startswith("/payments/") and method == "GET":
             p = None if path.split("/")[2] in self.hidden else self.payments.get(path.split("/")[2])
             return httpx.Response(200, json=p) if p else httpx.Response(404, json={"errors": [{"code": "not_found"}]})
@@ -142,6 +156,7 @@ def test_status_mapping_and_document_validation():
     assert normalize_status("RECEIVED") == normalize_status("CONFIRMED") == "approved"
     assert normalize_status("PENDING") == "pending" and normalize_status("OVERDUE") == "rejected"
     assert normalize_status("REFUNDED") == normalize_status("CHARGEBACK_REQUESTED") == "refunded"
+    assert normalize_status("REFUND_REQUESTED") == normalize_status("AWAITING_CHARGEBACK_REVERSAL") == "refund_pending"
     assert normalize_status("PENDING", deleted=True) == "rejected"
     assert valid_document(CPF) == "52998224725" and valid_document("111.111.111-11") is None
     assert valid_document("11.222.333/0001-81") == "11222333000181" and valid_document("123") is None
