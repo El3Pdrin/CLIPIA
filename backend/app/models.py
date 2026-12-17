@@ -22,6 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     event,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -240,9 +241,15 @@ class Payment(TimestampMixin, Base):
     billing_cycle: Mapped[str] = mapped_column(String(8), default="monthly", nullable=False)
     bank_slip_url: Mapped[str | None] = mapped_column(Text)
     due_date: Mapped[date | None] = mapped_column(Date)  # vencimento da cobrança no provedor
+    # P6: controle da reconciliação (backoff e fila manual). reconcile_state: None = normal, manual = fila manual, done = encerrado
+    reconcile_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    next_reconcile_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reconcile_state: Mapped[str | None] = mapped_column(String(16))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_payment_idem"),
+        CheckConstraint("reconcile_state is null or reconcile_state in ('manual','done')", name="ck_payment_reconcile_state"),
+        Index("ix_payments_reconcile", "provider", "status", "next_reconcile_at"),
         CheckConstraint("status in ('pending','approved','rejected','refunded')", name="ck_payment_status"),
         # credits pode ser 0 somente no upgrade (a diferença de créditos é proporcional e pode arredondar para 0).
         CheckConstraint("amount_cents > 0 and (credits > 0 or (method = 'upgrade' and credits >= 0))",
@@ -684,9 +691,15 @@ class Subscription(TimestampMixin, Base):
     # Troca de plano agendada: vale a partir da próxima cobrança (sem cobrança proporcional).
     pending_plan_id: Mapped[str | None] = mapped_column(String(32))
     pending_plan_effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # P6: controle da reconciliação (backoff e fila manual). reconcile_state: None = normal, manual = fila manual, done = encerrado
+    reconcile_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    next_reconcile_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reconcile_state: Mapped[str | None] = mapped_column(String(16))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (
         CheckConstraint("status in ('pending','active','past_due','canceled')", name="ck_subscription_status"),
+        CheckConstraint("reconcile_state is null or reconcile_state in ('manual','done')", name="ck_subscription_reconcile_state"),
+        Index("ix_subscriptions_reconcile", "provider", "status", "next_reconcile_at"),
         CheckConstraint("billing_cycle in ('monthly','annual')", name="ck_subscription_cycle"),
         CheckConstraint("amount_cents > 0 and monthly_credits > 0", name="ck_subscription_positive"),
     )
@@ -717,9 +730,14 @@ class SubscriptionChange(TimestampMixin, Base):
     provider_synced: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     events: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(100))  # P10/E12: mesma chave = mesma operação
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     __table_args__ = (
         CheckConstraint("status in ('pending','applied','canceled','stale','reverted')", name="ck_sub_change_status"),
+        UniqueConstraint("subscription_id", "idempotency_key", name="uq_sub_change_idem"),
+        # P10: no máximo UM upgrade aguardando pagamento por assinatura (barra requisições simultâneas no banco)
+        Index("uq_sub_change_one_pending", "subscription_id", unique=True,
+              postgresql_where=text("status = 'pending'"), sqlite_where=text("status = 'pending'")),
         CheckConstraint("kind in ('upgrade')", name="ck_sub_change_kind"),
         CheckConstraint("amount_cents > 0 and credits_now >= 0 and monthly_credit_diff >= 0", name="ck_sub_change_values"),
     )

@@ -53,18 +53,23 @@ export function useFreePlan() {
   return useQuery({ queryKey: ["free-plan"], queryFn: () => api<FreePlan>("/subscriptions/free-plan"), staleTime: 5 * 60_000 });
 }
 
+/** Assinatura, troca e upgrade enviam Idempotency-Key: a mesma ação confirmada nunca gera uma segunda operação. */
 export function useSubscribe() {
-  return useSubscriptionMutation((v: string | { plan_id: string; billing_cycle: BillingCycle; method?: PayMethod; cpf_cnpj?: string }) =>
-    api<{ subscription: Subscription }>("/subscriptions", {
-      method: "POST",
-      body: typeof v === "string" ? { plan_id: v, billing_cycle: "monthly" } : v,
-    }),
+  return useSubscriptionMutation(
+    (v: { plan_id: string; billing_cycle: BillingCycle; method?: PayMethod; cpf_cnpj?: string; idempotencyKey: string }) => {
+      const { idempotencyKey, ...body } = v;
+      return api<{ subscription: Subscription }>("/subscriptions", { method: "POST", body, idempotencyKey });
+    },
   );
 }
 
 export function useChangePlan() {
-  return useSubscriptionMutation((plan_id: string) =>
-    api<{ subscription: Subscription }>("/subscriptions/change-plan", { method: "POST", body: { plan_id } }),
+  return useSubscriptionMutation((v: { plan_id: string; idempotencyKey: string }) =>
+    api<{ subscription: Subscription }>("/subscriptions/change-plan", {
+      method: "POST",
+      body: { plan_id: v.plan_id },
+      idempotencyKey: v.idempotencyKey,
+    }),
   );
 }
 
@@ -85,8 +90,8 @@ export function useUpgradeQuote(planId: string | null) {
 export function useUpgrade() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { plan_id: string; method: PayMethod; cpf_cnpj?: string }) =>
-      api<{ subscription: Subscription }>("/subscriptions/upgrade", { method: "POST", body: v }),
+    mutationFn: ({ idempotencyKey, ...body }: { plan_id: string; method: PayMethod; cpf_cnpj?: string; idempotencyKey: string }) =>
+      api<{ subscription: Subscription }>("/subscriptions/upgrade", { method: "POST", body, idempotencyKey }),
     onSuccess: (r) => qc.setQueryData(["subscription"], r.subscription),
   });
 }

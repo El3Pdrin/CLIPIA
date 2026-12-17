@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -383,9 +383,69 @@ def needs_review(p: Payment) -> bool:
     return any(e.get("kind") in REVIEW_KINDS for e in p.events or [])
 
 
+# ---------- P6: backoff e fila manual da reconciliação (pagamentos e assinaturas)
+# O webhook segue imediato; o backoff só espaça as consultas da reconciliação a registros que não se resolvem, para que
+# eles não ocupem a rodada inteira. Fila manual = intervenção humana (painel admin); nada é apagado.
+RECONCILE_MAX_ATTEMPTS = 8                 # ~2,5 dias de tentativas sem solução → fila manual
+BACKOFF_BASE = timedelta(minutes=30)
+BACKOFF_CAP = timedelta(hours=24)
+PENDING_BACKOFF_CAP = timedelta(hours=6)  # cobrança existente aguardando pagamento: webhook perdido detectado em até 6 h
+
+
+def backoff_delay(attempts: int, cap: timedelta = BACKOFF_CAP) -> timedelta:
+    return min(BACKOFF_BASE * (2 ** max(0, attempts - 1)), cap)
+
+
+def reconcile_due(model, now: datetime):
+    """Registro na fila normal da reconciliação e com a próxima consulta vencida."""
+    return and_(model.reconcile_state.is_(None), or_(model.next_reconcile_at.is_(None), model.next_reconcile_at <= now))
+
+
+def _set_reconcile(db: Session, model, rid, **values) -> None:
+    # updated_at mantido: o controle da reconciliação não conta como alteração do registro (janelas de idade intactas)
+    db.execute(update(model).where(model.id == rid).values(updated_at=model.updated_at, **values)
+               .execution_options(synchronize_session=False))
+
+
+def to_manual(db: Session, model, obj, reason: str, attempts: int | None = None) -> None:
+    kind = model.__tablename__[:-1]
+    _set_reconcile(db, model, obj.id, reconcile_state="manual",
+                   **({"reconcile_attempts": attempts} if attempts is not None else {}))
+    audit(db, actor_id=None, action=f"{kind}.reconcile_manual", target_type=kind, target_id=obj.id,
+          data={"reason": reason[:300], "attempts": attempts if attempts is not None else obj.reconcile_attempts})
+    log.error("Reconciliação: %s %s enviado para a fila manual (%s)", kind, obj.id, reason[:300])
+
+
+def schedule_retry(db: Session, model, obj, *, reason: str = "sem solução", manual_after: int | None = RECONCILE_MAX_ATTEMPTS,
+                   cap: timedelta = BACKOFF_CAP) -> str:
+    """Mais uma rodada sem solução: espaça a próxima consulta; após o máximo de tentativas vai para a fila manual."""
+    n = (obj.reconcile_attempts or 0) + 1
+    if manual_after and n >= manual_after:
+        to_manual(db, model, obj, f"{reason} após {n} tentativas", attempts=n)
+        return "manual"
+    _set_reconcile(db, model, obj.id, reconcile_attempts=n, next_reconcile_at=utcnow() + backoff_delay(n, cap))
+    return "backoff"
+
+
+def reset_reconcile(db: Session, model, obj) -> None:
+    if obj.reconcile_attempts or obj.next_reconcile_at:
+        _set_reconcile(db, model, obj.id, reconcile_attempts=0, next_reconcile_at=None)
+
+
+def retry_after_error(db: Session, model, rid, e: BaseException) -> None:
+    """Erro inesperado num registro: ele também entra no backoff (nunca trava a fila voltando ao topo a cada rodada)."""
+    try:
+        obj = db.get(model, rid, populate_existing=True)
+        if obj is not None:
+            schedule_retry(db, model, obj, reason=f"erro {type(e).__name__}")
+        db.commit()
+    except Exception:  # noqa: BLE001 - a próxima rodada tenta de novo
+        db.rollback()
+
+
 def _reconcilable(provider_name: str, now: datetime):
     return and_(Payment.provider == provider_name, Payment.updated_at < now - RECONCILE_MIN_AGE,
-                Payment.updated_at > now - RECONCILE_MAX_AGE,
+                Payment.updated_at > now - RECONCILE_MAX_AGE, reconcile_due(Payment, now),
                 or_(Payment.status == "pending",
                     and_(Payment.status == "rejected", Payment.provider_payment_id.is_(None), Payment.method != "subscription")))
 
@@ -414,7 +474,8 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
     if provider.is_mock or not provider.configured():
         return out
     ids = list(db.scalars(select(Payment.id).where(_reconcilable(provider.name, utcnow()))
-                          .order_by(Payment.updated_at).limit(limit)))
+                          .order_by(Payment.next_reconcile_at.is_not(None), Payment.next_reconcile_at, Payment.updated_at)
+                          .limit(limit)))
     db.rollback()
     for pid in ids:
         if deadline is not None and time.monotonic() > deadline:
@@ -423,17 +484,35 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
         try:
             p = db.scalar(select(Payment).where(Payment.id == pid, _reconcilable(provider.name, utcnow()))
                           .with_for_update(skip_locked=True).execution_options(populate_existing=True))
-            if p is None or needs_review(p):
+            if p is None:
                 db.rollback()
+                continue
+            if needs_review(p):  # divergência: só intervenção humana (sai da fila em vez de ocupar a rodada)
+                to_manual(db, Payment, p, "divergência em revisão")
+                db.commit()
+                out["manual"] = out.get("manual", 0) + 1
+                continue
+            last = (p.events or [{}])[-1]
+            if p.provider_payment_id is None and p.status == "rejected" and last.get("kind") == "create_failed" \
+                    and last.get("uncertain") is False:
+                _set_reconcile(db, Payment, p.id, reconcile_state="done")  # recusa certa (4xx): nada foi criado no provedor
+                db.commit()
                 continue
             out["checked"] += 1
             before = p.status
             if p.provider_payment_id is None:
-                if (p.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
-                    db.rollback()
+                if last.get("kind") not in ("creating", "create_failed"):
+                    schedule_retry(db, Payment, p, manual_after=None)
+                    db.commit()
                     continue
                 found = find_lost_charge(db, p, provider)
                 if not found or found.get("mismatch"):
+                    db.commit()
+                    if found and found.get("mismatch"):
+                        to_manual(db, Payment, p, "cobrança recuperada com valor divergente")
+                        out["manual"] = out.get("manual", 0) + 1
+                    elif schedule_retry(db, Payment, p, reason="cobrança não encontrada") == "manual":
+                        out["manual"] = out.get("manual", 0) + 1
                     db.commit()
                     continue
                 store_checkout(p, found, provider.name, "recovered")
@@ -448,7 +527,17 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             else:
                 refresh_from_provider(db, p, "reconcile")
             db.commit()
-        except (ProviderError, ProviderNotConfigured) as e:
+            if p.status in ("approved", "refunded") or (p.status == "rejected" and p.provider_payment_id):
+                reset_reconcile(db, Payment, p)  # resolvido: sai da fila pelas regras normais
+            elif needs_review(p):
+                to_manual(db, Payment, p, "divergência em revisão")
+                out["manual"] = out.get("manual", 0) + 1
+            elif p.status == "pending" and p.provider_payment_id:
+                schedule_retry(db, Payment, p, manual_after=None, cap=PENDING_BACKOFF_CAP)  # aguardando o pagamento
+            elif schedule_retry(db, Payment, p) == "manual":
+                out["manual"] = out.get("manual", 0) + 1
+            db.commit()
+        except (ProviderError, ProviderNotConfigured) as e:  # falha do provedor (geral): sem backoff, a próxima rodada tenta
             db.rollback()
             out["errors"] += 1
             log.warning("Reconciliação do pagamento %s adiada: %s", pid, e.message)
@@ -459,6 +548,7 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 raise
             out["errors"] += 1
             log.error("Reconciliação do pagamento %s falhou: %s", pid, safe_error(e))
+            retry_after_error(db, Payment, pid, e)
             continue
         out["updated"] += p.status != before
     stuck = db.scalar(select(func.count()).select_from(WebhookEvent).where(

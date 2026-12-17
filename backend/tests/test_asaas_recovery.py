@@ -16,9 +16,10 @@ def _posts(fake, path):
 
 
 def _age(model, **where):
-    """Simula a passagem do tempo (a reconciliação ignora registros alterados há menos de 10 minutos)."""
+    """Simula a passagem do tempo (a reconciliação ignora registros alterados há menos de 10 minutos e espera o
+    intervalo do backoff entre consultas ao mesmo registro)."""
     with SessionLocal() as db:
-        db.execute(update(model).filter_by(**where).values(updated_at=utcnow() - timedelta(minutes=30)))
+        db.execute(update(model).filter_by(**where).values(updated_at=utcnow() - timedelta(minutes=30), next_reconcile_at=None))
         db.commit()
 
 
@@ -136,6 +137,7 @@ def test_reconcile_recovers_lost_subscription_and_applies_renewal_once(client, a
     sid = next(iter(asaas.subs))
     first = next(k for k, v in asaas.payments.items() if v.get("subscription") == sid)
     asaas.payments[first]["status"] = "RECEIVED"  # primeira cobrança paga, webhook perdido
+    _age(Subscription, user_id=u.id)  # próxima rodada (checkout ainda pendente é consultado com intervalo)
     assert _reconcile()["subscriptions"]["charges_applied"] == 1
     s = client.get(f"{API}/subscriptions/me", headers=h).json()["subscription"]
     assert s["status"] == "active" and _balance(client, h) == 120

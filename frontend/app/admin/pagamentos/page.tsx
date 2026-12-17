@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { NativeSelect } from "@/components/ui/select";
 import { PaymentStatusBadge } from "@/components/status-badge";
 import { AdminQueryState, Table } from "@/components/admin/admin-ui";
+import { ReconcileManualQueue } from "@/components/admin/reconcile-manual";
 import { toItems, useAdminList } from "@/hooks/use-admin";
 import { PAYMENT_STATUS_LABEL } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatNumber } from "@/lib/format";
@@ -17,6 +18,7 @@ export default function AdminPaymentsPage() {
   return (
     <div>
       <PageHeader title="Pagamentos" />
+      <ReconcileManualQueue />
       <div className="mb-4 max-w-xs">
         <NativeSelect value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filtrar por status">
           <option value="">Todos os status</option>

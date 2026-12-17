@@ -137,18 +137,20 @@ def my_subscription(user: User = Depends(current_user), db: Session = Depends(ge
 
 
 @router.post("/subscriptions", status_code=201, tags=["subscriptions"], dependencies=[Depends(limiter("checkout"))])
-def subscribe(data: SubscribeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def subscribe(data: SubscribeIn, user: User = Depends(current_user), key: str = Depends(idempotency_key),
+              db: Session = Depends(get_db)):
     try:
-        sub = subscriptions.start(db, user, data.plan_id, data.billing_cycle, data.method, data.cpf_cnpj)
+        sub = subscriptions.start(db, user, data.plan_id, data.billing_cycle, data.method, data.cpf_cnpj, idem_key=key)
     except pricing.PricingError as e:
         raise HTTPException(400, str(e)) from None
     return {"subscription": subscriptions.serialize(sub, db)}
 
 
 @router.post("/subscriptions/change-plan", tags=["subscriptions"], dependencies=[Depends(limiter("checkout"))])
-def change_plan(data: ChangePlanIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def change_plan(data: ChangePlanIn, user: User = Depends(current_user), key: str = Depends(idempotency_key),
+                db: Session = Depends(get_db)):
     try:
-        sub = subscriptions.change_plan(db, user, data.plan_id)
+        sub = subscriptions.change_plan(db, user, data.plan_id, idem_key=key)
     except pricing.PricingError as e:
         raise HTTPException(400, str(e)) from None
     return {"subscription": subscriptions.serialize(sub, db)}
@@ -165,10 +167,12 @@ def upgrade_quote(plan_id: str, user: User = Depends(current_user), db: Session 
 
 
 @router.post("/subscriptions/upgrade", status_code=201, tags=["subscriptions"], dependencies=[Depends(limiter("checkout"))])
-def upgrade(data: UpgradeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Cria a cobrança da diferença proporcional. O plano só muda após a confirmação do pagamento pelo provedor."""
+def upgrade(data: UpgradeIn, user: User = Depends(current_user), key: str = Depends(idempotency_key),
+            db: Session = Depends(get_db)):
+    """Cria a cobrança da diferença proporcional. O plano só muda após a confirmação do pagamento pelo provedor.
+    Idempotency-Key: a mesma chave devolve a mesma operação (nunca uma segunda cobrança)."""
     try:
-        subscriptions.start_upgrade(db, user, data.plan_id, data.method, data.cpf_cnpj)
+        subscriptions.start_upgrade(db, user, data.plan_id, data.method, data.cpf_cnpj, idem_key=key)
     except pricing.PricingError as e:
         raise HTTPException(400, str(e)) from None
     sub = subscriptions.current(db, user)

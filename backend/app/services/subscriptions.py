@@ -174,8 +174,13 @@ def _drop_orphan(db: Session, sub: Subscription, provider, found: dict, reason: 
           data={"provider_subscription_id": psid, "reason": reason})
 
 
+def _seen_key(sub: Subscription | None, key: str | None, kinds: tuple[str, ...]) -> bool:
+    """E12: a mesma Idempotency-Key já produziu esta operação (registrada nos eventos da assinatura)?"""
+    return bool(sub and key and any(e.get("key") == key and e.get("kind") in kinds for e in sub.events or []))
+
+
 def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method: str = "card",
-          cpf_cnpj: str | None = None) -> Subscription:
+          cpf_cnpj: str | None = None, idem_key: str | None = None) -> Subscription:
     if cycle not in CYCLES:
         raise UserInputError("Ciclo de cobrança inválido")
     plan = pricing.get_plan(plan_id)
@@ -184,6 +189,10 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
     payments.ensure_live(provider)
     sub = db.scalar(select(Subscription).where(Subscription.user_id == user.id).with_for_update())
     _expire(sub, db)
+    key = (idem_key or "")[:100] or None
+    if _seen_key(sub, key, ("created", "recovered")) and (sub.status in ("active", "past_due") or sub.status == "pending"
+                                                           and (sub.checkout_url or sub.provider_subscription_id)):
+        return sub  # mesma requisição repetida (duplo clique, reenvio): mesma assinatura, nada é criado
     if sub and sub.status in ("active", "past_due"):
         if sub.cancel_at_period_end:
             raise Conflict("Sua assinatura atual segue ativa até o fim do período. Assine novamente quando ela terminar.")
@@ -228,7 +237,7 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
     sub.monthly_credits, sub.amount_cents, sub.is_test = plan["monthly_credits"], amount, payments.is_test_mode(provider)
     sub.provider_subscription_id = sub.provider_status = sub.checkout_url = sub.pending_plan_id = None
     sub.cancel_at_period_end, sub.canceled_at, sub.current_period_end = False, None, None
-    _event(sub, "creating", provider=provider.name)
+    _event(sub, "creating", provider=provider.name, **({"key": key} if key else {}))
     try:
         db.commit()  # registro local ANTES da assinatura no provedor (webhooks localizam pela externalReference)
     except IntegrityError:
@@ -259,17 +268,21 @@ def start(db: Session, user: User, plan_id: str, cycle: str = "monthly", method:
         data = found
         _event(sub, "recovered", provider=provider.name)
     _store_created(sub, data)
-    _event(sub, "created", plan=plan["id"], cycle=cycle, provider=provider.name, method=method)
+    _event(sub, "created", plan=plan["id"], cycle=cycle, provider=provider.name, method=method, **({"key": key} if key else {}))
     db.commit()  # id externo gravado ANTES da consulta da fatura: falha nela não perde a assinatura
     fill_invoice(db, sub, provider)
     db.commit()
     return sub
 
 
-def change_plan(db: Session, user: User, plan_id: str) -> Subscription:
-    """Agenda a troca de plano para a próxima cobrança (mesmo ciclo). Escolher o plano atual desfaz a troca."""
+def change_plan(db: Session, user: User, plan_id: str, idem_key: str | None = None) -> Subscription:
+    """Agenda a troca de plano para a próxima cobrança (mesmo ciclo). Escolher o plano atual desfaz a troca.
+    Idempotency-Key repetida devolve a assinatura sem repetir a chamada ao provedor nem o aviso."""
     sub = db.scalar(select(Subscription).where(Subscription.user_id == user.id).with_for_update())
     _expire(sub, db)
+    key = (idem_key or "")[:100] or None
+    if _seen_key(sub, key, ("plan_change_scheduled", "plan_change_canceled")):
+        return sub
     if not sub or sub.status not in ("active", "past_due"):
         raise NotFound("Nenhuma assinatura ativa")
     if sub.cancel_at_period_end:
@@ -288,7 +301,8 @@ def change_plan(db: Session, user: User, plan_id: str) -> Subscription:
     old = sub.pending_plan_id
     sub.pending_plan_id = None if keep else target["id"]
     sub.pending_plan_effective_at = None if keep else _aware(sub.current_period_end)
-    _event(sub, "plan_change_canceled" if keep else "plan_change_scheduled", plan=target["id"], previous=old)
+    _event(sub, "plan_change_canceled" if keep else "plan_change_scheduled", plan=target["id"], previous=old,
+           **({"key": key} if key else {}))
     if not keep:
         end = _aware(sub.current_period_end)
         notify(db, sub.user_id, "subscription_plan_change", "Troca de plano agendada",
@@ -703,8 +717,54 @@ def _pending_upgrade(db: Session, sub: Subscription) -> dict | None:
             "credits_now": ch.credits_now}
 
 
-def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cpf_cnpj: str | None = None) -> tuple:
-    """Cria a cobrança avulsa da diferença. Nada muda na assinatura até o pagamento ser confirmado pelo provedor."""
+def _uncertain_upgrade(db: Session, sub: Subscription, provider) -> tuple | None:
+    """Última tentativa de upgrade cuja criação ficou sem resposta conclusiva (a cobrança PODE existir no provedor)."""
+    ch = db.scalar(select(SubscriptionChange).where(SubscriptionChange.subscription_id == sub.id)
+                   .order_by(SubscriptionChange.created_at.desc()).limit(1))
+    p = db.get(Payment, ch.payment_id) if ch else None
+    if not ch or not p or ch.status != "canceled" or p.status != "rejected" or p.provider_payment_id \
+            or p.provider != provider.name or p.reconcile_state is not None:
+        return None
+    last = (p.events or [{}])[-1]
+    if last.get("kind") != "create_failed" or not last.get("uncertain"):
+        return None
+    return ch, p
+
+
+def _resume_uncertain_upgrade(db: Session, sub: Subscription, provider, target: dict) -> tuple | None:
+    """P10: antes de criar outra cobrança, procura a da tentativa incerta anterior (externalReference = id do pagamento).
+    Encontrada: reabre a MESMA operação (nunca cria uma segunda cobrança pagável). Consulta falhou: propaga (nunca cria
+    sem conferir). Não encontrada: a tentativa anterior não criou cobrança e segue encerrada."""
+    prev = _uncertain_upgrade(db, sub, provider)
+    if not prev:
+        return None
+    ch, p = prev
+    found = payments.find_lost_charge(db, p, provider)
+    if found and found.get("mismatch"):
+        db.commit()
+        raise Conflict("Encontramos uma cobrança de upgrade anterior diferente e ela será revisada pela nossa equipe.",
+                       code="upgrade_review")
+    if not found:
+        return None  # segue na reconciliação (busca do provedor pode atrasar); a nova tentativa vira a mais recente
+    payments.store_checkout(p, found, provider.name, "recovered")
+    p.status, ch.status = "pending", "pending"
+    payments._event(p, "reopened", source="upgrade_retry")
+    ch.events = [*(ch.events or []), {"ts": utcnow().isoformat(), "kind": "reopened"}][-50:]
+    _event(sub, "upgrade_recovered", plan=ch.to_plan_id, payment_id=str(p.id))
+    db.commit()  # id externo gravado antes de qualquer consulta complementar
+    payments.fill_extras(db, p, provider)
+    db.commit()
+    if ch.to_plan_id != target["id"]:
+        raise Conflict("Já existe um upgrade aguardando pagamento. Conclua o pagamento ou aguarde o vencimento.",
+                       code="upgrade_pending")
+    return ch, p
+
+
+def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cpf_cnpj: str | None = None,
+                  idem_key: str | None = None) -> tuple:
+    """Cria a cobrança avulsa da diferença. Nada muda na assinatura até o pagamento ser confirmado pelo provedor.
+    Idempotente: a mesma chave devolve a mesma operação; uma tentativa anterior incerta é procurada no provedor antes
+    de qualquer nova cobrança; o banco garante no máximo um upgrade pendente por assinatura."""
     target = pricing.get_plan(plan_id)
     provider = registry.get_payment()
     payments.ensure_live(provider)
@@ -712,6 +772,14 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
         raise UserInputError("Boleto indisponível neste meio de pagamento")
     sub = db.scalar(select(Subscription).where(Subscription.user_id == user.id).with_for_update())
     _expire(sub, db)
+    key, same = (idem_key or "")[:100] or None, None
+    if sub and key:
+        same = db.scalar(select(SubscriptionChange).where(SubscriptionChange.subscription_id == sub.id,
+                                                         SubscriptionChange.idempotency_key == key))
+        if same and same.to_plan_id != target["id"]:
+            raise Conflict("Chave de idempotência já usada em outro upgrade.", code="idempotency_conflict")
+        if same and same.status != "canceled":
+            return same, db.get(Payment, same.payment_id)  # mesma requisição repetida: mesma operação
     _guard_upgrade(sub)
     if sub.provider != provider.name:
         raise Conflict("Upgrade indisponível: a assinatura foi feita em outro meio de pagamento.")
@@ -726,7 +794,15 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
             raise Conflict("Já existe um upgrade aguardando pagamento. Conclua o pagamento ou aguarde o vencimento.",
                            code="upgrade_pending")
         pending.status = "canceled"
+        db.flush()  # índice único de pendente: a anterior sai de 'pending' antes da nova entrar
+    else:
+        resumed = _resume_uncertain_upgrade(db, sub, provider, target)
+        if resumed:
+            return resumed
     t = upgrade_terms(db, sub, target)
+    if same is not None:  # a mesma chave numa operação encerrada sem cobrança: a chave passa para a nova tentativa
+        same.idempotency_key = None
+        db.flush()
     n = db.scalar(select(func.count()).select_from(SubscriptionChange).where(SubscriptionChange.subscription_id == sub.id)) or 0
     customer_id = payments.ensure_customer(db, user, provider, cpf_cnpj)
     p = Payment(user_id=user.id, provider=provider.name, method="upgrade", package_id=target["id"], credits=t["credits_now"],
@@ -741,7 +817,7 @@ def start_upgrade(db: Session, user: User, plan_id: str, method: str = "pix", cp
                                 to_monthly_credits=t["to_monthly_credits"], amount_cents=t["amount_cents"],
                                 credits_now=t["credits_now"], monthly_credit_diff=t["monthly_credit_diff"],
                                 schedule=t["schedule"], period_end=_aware(sub.current_period_end), payment_id=p.id,
-                                status="pending", events=[])
+                                status="pending", events=[], idempotency_key=key)
         db.add(ch)
         payments._event(p, "creating", provider=provider.name, billing=payments.BILLING.get(method))
         db.commit()  # registro local ANTES da cobrança: o webhook sempre encontra o pagamento (externalReference)
@@ -941,10 +1017,12 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
 
     def lost_conds():
         return (Subscription.provider == provider.name, Subscription.status == "pending",
-                Subscription.provider_subscription_id.is_(None), Subscription.updated_at < utcnow() - payments.RECONCILE_MIN_AGE)
+                Subscription.provider_subscription_id.is_(None), Subscription.updated_at < utcnow() - payments.RECONCILE_MIN_AGE,
+                payments.reconcile_due(Subscription, utcnow()))
 
     def due_conds():
         return (Subscription.provider == provider.name, Subscription.provider_subscription_id.is_not(None),
+                payments.reconcile_due(Subscription, utcnow()),
                 Subscription.status.in_(("pending", "active", "past_due")),
                 or_(Subscription.status != "active", Subscription.current_period_end.is_(None),
                     Subscription.current_period_end < utcnow() + RENEWAL_WINDOW))
@@ -955,27 +1033,42 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
             return True
         return False
 
-    lost = list(db.scalars(select(Subscription.id).where(*lost_conds()).order_by(Subscription.updated_at).limit(limit)))
+    lost = list(db.scalars(select(Subscription.id).where(*lost_conds()).order_by(Subscription.next_reconcile_at.is_not(None), Subscription.next_reconcile_at,
+                                                                 Subscription.updated_at).limit(limit)))
     db.rollback()
     for sid in lost:
         if expired():
             return out
         try:
             sub = _lock_sub(db, sid, *lost_conds())
-            if sub is None or (sub.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
+            if sub is None:
                 db.rollback()
+                continue
+            if (sub.events or [{}])[-1].get("kind") not in ("creating", "create_failed"):
+                payments.schedule_retry(db, Subscription, sub, manual_after=None)  # nada a consultar agora: espaça
+                db.commit()
                 continue
             out["checked"] += 1
             found = find_lost_subscription(db, sub, provider)
+            outcome = "retry"
             if found and found.get("ambiguous"):
-                pass  # registrado para revisão manual; nada é adotado nem cancelado
+                outcome = "manual"  # registrado para revisão manual; nada é adotado nem cancelado
             elif found and _matches(found, sub):
                 _store_created(sub, found)
                 _event(sub, "recovered", provider=provider.name, source="reconcile")
                 out["recovered"] += 1
+                outcome = "done"
             elif found:
                 _drop_orphan(db, sub, provider, found, "mismatch")
                 out["orphans_canceled"] += 1
+            db.commit()
+            if outcome == "manual":
+                payments.to_manual(db, Subscription, sub, "mais de uma assinatura possível no provedor")
+            elif outcome == "done":
+                payments.reset_reconcile(db, Subscription, sub)
+            elif payments.schedule_retry(db, Subscription, sub, reason="assinatura não encontrada") == "manual":
+                outcome = "manual"
+            out["manual"] = out.get("manual", 0) + (outcome == "manual")
             db.commit()
         except (ProviderError, ProviderNotConfigured) as e:
             db.rollback()
@@ -987,8 +1080,10 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 raise
             out["errors"] += 1
             log.error("Reconciliação da assinatura %s falhou: %s", sid, payments.safe_error(e))
+            payments.retry_after_error(db, Subscription, sid, e)
 
-    due = list(db.scalars(select(Subscription.id).where(*due_conds()).order_by(Subscription.updated_at).limit(limit)))
+    due = list(db.scalars(select(Subscription.id).where(*due_conds()).order_by(Subscription.next_reconcile_at.is_not(None), Subscription.next_reconcile_at,
+                                                                 Subscription.updated_at).limit(limit)))
     db.rollback()
     since = (utcnow() - timedelta(days=RECONCILE_CHARGE_DAYS)).date()
     for sid in due:
@@ -1021,6 +1116,19 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 if apply_charge(db, c, "reconcile") is not None:  # trava e recarrega a assinatura de novo
                     out["charges_applied"] += 1
             db.commit()
+            sub = db.get(Subscription, sid, populate_existing=True)
+            if sub is not None and sub.status == "pending":
+                # checkout abandonado: consulta cada vez mais espaçada; após a janela da reconciliação, encerra
+                # (o webhook continua valendo se o cliente pagar depois)
+                if _aware(sub.created_at) < utcnow() - payments.RECONCILE_MAX_AGE:
+                    payments._set_reconcile(db, Subscription, sub.id, reconcile_state="done")
+                    audit(db, actor_id=None, action="subscription.reconcile_done", target_type="subscription",
+                          target_id=sub.id, data={"reason": "checkout abandonado"})
+                else:
+                    payments.schedule_retry(db, Subscription, sub, manual_after=None)
+            elif sub is not None:
+                payments.reset_reconcile(db, Subscription, sub)
+            db.commit()
         except (ProviderError, ProviderNotConfigured) as e:
             db.rollback()
             out["errors"] += 1
@@ -1031,6 +1139,7 @@ def reconcile(db: Session, limit: int = 200, deadline: float | None = None) -> d
                 raise
             out["errors"] += 1
             log.error("Reconciliação das cobranças da assinatura %s falhou: %s", sid, payments.safe_error(e))
+            payments.retry_after_error(db, Subscription, sid, e)
 
     # 3) assinaturas órfãs: criadas no gateway numa tentativa incerta mas não registradas (busca atrasada, resposta perdida)
     window = utcnow() - ORPHAN_WINDOW

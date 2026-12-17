@@ -215,6 +215,69 @@ def admin_payments(status: str | None = None, limit: int = Query(100, ge=1, le=5
     return {"items": [{**PaymentOut.model_validate(p).model_dump(mode="json"), "user_id": str(p.user_id), "events": p.events} for p in items]}
 
 
+# ---------- P6: fila manual da reconciliação (registros que a reconciliação automática não resolve)
+_RECONCILE_MODELS = {"payment": Payment, "subscription": Subscription}
+
+
+def _reconcile_item(kind: str, o) -> dict:
+    base = {"kind": kind, "id": str(o.id), "user_id": str(o.user_id), "provider": o.provider, "status": o.status,
+            "amount_cents": o.amount_cents, "reconcile_attempts": o.reconcile_attempts,
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+            "updated_at": o.updated_at.isoformat() if o.updated_at else None, "events": (o.events or [])[-15:]}
+    if kind == "payment":
+        base.update(provider_ref=o.provider_payment_id, label=f"{o.method} · {o.package_id}")
+    else:
+        base.update(provider_ref=o.provider_subscription_id, label=f"plano {o.plan_id} · {o.billing_cycle}")
+    return base
+
+
+@router.get("/reconciliation/manual")
+def reconciliation_manual(limit: int = Query(200, ge=1, le=500), admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Itens na fila manual, com histórico de eventos e trilha de auditoria (somente administradores)."""
+    items = []
+    for kind, model in _RECONCILE_MODELS.items():
+        for o in db.scalars(select(model).where(model.reconcile_state == "manual").order_by(model.updated_at.desc()).limit(limit)):
+            trail = db.scalars(select(AdminAuditLog).where(AdminAuditLog.target_type == kind, AdminAuditLog.target_id == str(o.id))
+                               .order_by(AdminAuditLog.created_at.desc()).limit(10))
+            items.append({**_reconcile_item(kind, o), "audit": [AuditOut.model_validate(a).model_dump(mode="json") for a in trail]})
+    return {"items": items}
+
+
+def _reconcile_target(db: Session, kind: str, rid: uuid.UUID):
+    model = _RECONCILE_MODELS.get(kind)
+    if model is None:
+        raise HTTPException(404, "Tipo inválido")
+    o = db.scalar(select(model).where(model.id == rid).with_for_update())
+    if o is None:
+        raise HTTPException(404, "Registro não encontrado")
+    return model, o
+
+
+@router.post("/reconciliation/{kind}/{rid}/retry")
+def reconciliation_retry(kind: str, rid: uuid.UUID, request: Request, admin: User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Reconsultar agora: volta à fila normal, sem backoff. Só consulta o provedor; nunca cria nem credita sozinho."""
+    model, o = _reconcile_target(db, kind, rid)
+    prev = o.reconcile_state
+    o.reconcile_state, o.reconcile_attempts, o.next_reconcile_at = None, 0, None
+    audit(db, actor_id=admin.id, action=f"{kind}.reconcile_retry", target_type=kind, target_id=o.id,
+          data={"previous_state": prev}, ip=client_ip(request))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/reconciliation/{kind}/{rid}/resolve")
+def reconciliation_resolve(kind: str, rid: uuid.UUID, data: AdminReasonIn, request: Request, admin: User = Depends(admin_user),
+                           db: Session = Depends(get_db)):
+    """Marcar resolvido (com motivo): sai da reconciliação. Não altera status, créditos nem cobranças."""
+    model, o = _reconcile_target(db, kind, rid)
+    prev = o.reconcile_state
+    o.reconcile_state = "done"
+    audit(db, actor_id=admin.id, action=f"{kind}.reconcile_resolved", target_type=kind, target_id=o.id, reason=data.reason,
+          data={"previous_state": prev}, ip=client_ip(request))
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/finance")
 def finance(admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     def s(stmt):

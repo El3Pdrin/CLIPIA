@@ -242,3 +242,39 @@ export function useUpdatePricing() {
     },
   });
 }
+
+/** P6: fila manual da reconciliação financeira. */
+export type ReconcileManualItem = {
+  kind: "payment" | "subscription";
+  id: string;
+  user_id: string;
+  provider: string;
+  status: string;
+  amount_cents: number;
+  reconcile_attempts: number;
+  provider_ref: string | null;
+  label: string;
+  created_at: string | null;
+  updated_at: string | null;
+  events: { ts?: string; kind?: string }[];
+  audit: Audit[];
+};
+
+export function useReconcileManual() {
+  return useQuery({
+    queryKey: ["admin", "reconcile-manual"],
+    queryFn: () => api<{ items: ReconcileManualItem[] }>("/admin/reconciliation/manual"),
+  });
+}
+
+export function useReconcileAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { kind: ReconcileManualItem["kind"]; id: string; action: "retry" | "resolve"; reason?: string }) =>
+      api<Dict>(`/admin/reconciliation/${v.kind}/${v.id}/${v.action}`, {
+        method: "POST",
+        body: v.action === "resolve" ? { reason: v.reason } : undefined,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}

@@ -17,6 +17,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { PlanTools } from "@/components/pricing/plan-tools";
 import { formatBRL, formatCredits, formatDate } from "@/lib/format";
+import { newIdempotencyKey } from "@/lib/api";
 import type { BillingCycle, PayMethod, Plan, Subscription } from "@/lib/types";
 import { BillingFields, documentOk } from "@/components/credits/billing-fields";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
   const change = useChangePlan();
   const [confirm, setConfirm] = React.useState(false);
   const [upgradeTo, setUpgradeTo] = React.useState<string | null>(null);
+  const [changeTo, setChangeTo] = React.useState<{ plan: Plan | null; id: string; key: string } | null>(null);
   const st = STATUS[sub.status];
   const isMock = sub.is_test || sub.provider === "mock";
   const annual = sub.billing_cycle === "annual";
@@ -148,14 +150,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
                     setUpgradeTo(p.id); // upgrade: vale após o pagamento da diferença proporcional
                     return;
                   }
-                  change.mutate(e.target.value, {
-                    onSuccess: (r) =>
-                      toast.success(
-                        r.subscription?.pending_plan ? "Troca de plano agendada" : "Troca de plano desfeita",
-                        r.subscription?.pending_plan ? "O novo valor e os novos créditos valem a partir da próxima cobrança." : undefined,
-                      ),
-                    onError: (er) => toast.error("Não foi possível trocar o plano", er.message),
-                  });
+                  setChangeTo({ plan: p ?? null, id: e.target.value, key: newIdempotencyKey() }); // confirma antes de trocar
                 }}
               >
                 {!plans.data.some((p) => p.id === target) && (
@@ -179,6 +174,37 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
         </div>
       </div>
       <UpgradeDialog planId={upgradeTo} onClose={() => setUpgradeTo(null)} />
+      <ConfirmDialog
+        open={!!changeTo}
+        onOpenChange={(v) => !v && !change.isPending && setChangeTo(null)}
+        title={changeTo?.id === sub.plan_id ? "Desfazer a troca de plano?" : `Trocar para o plano ${changeTo?.plan?.name ?? ""}?`}
+        description={
+          changeTo?.id === sub.plan_id
+            ? `Você continua no plano ${sub.plan_name}, com o valor e os créditos atuais.`
+            : `A troca vale a partir da próxima cobrança${sub.current_period_end ? ` (${formatDate(sub.current_period_end)})` : ""}: ` +
+              `${changeTo?.plan ? `${formatBRL(planCharge(changeTo.plan, annual))}/${annual ? "ano" : "mês"} e ` +
+                `${formatCredits(changeTo.plan.monthly_credits)} por mês` : "novo valor e novos créditos"}. Nada é cobrado agora e ` +
+              "seu plano atual continua valendo até lá."
+        }
+        confirmLabel={changeTo?.id === sub.plan_id ? "Desfazer troca" : "Confirmar troca"}
+        loading={change.isPending}
+        onConfirm={() => {
+          if (!changeTo) return;
+          change.mutate({ plan_id: changeTo.id, idempotencyKey: changeTo.key }, {
+            onSuccess: (r) => {
+              setChangeTo(null);
+              toast.success(
+                r.subscription?.pending_plan ? "Troca de plano agendada" : "Troca de plano desfeita",
+                r.subscription?.pending_plan ? "O novo valor e os novos créditos valem a partir da próxima cobrança." : undefined,
+              );
+            },
+            onError: (er) => {
+              setChangeTo(null);
+              toast.error("Não foi possível trocar o plano", er.message);
+            },
+          });
+        }}
+      />
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -221,13 +247,14 @@ function PlansGrid() {
   const [cycle, setCycle] = React.useState<BillingCycle>(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ciclo") === "annual" ? "annual" : "monthly",
   );
+  const [confirmPlan, setConfirmPlan] = React.useState<{ plan: Plan; key: string } | null>(null);
   const [wanted] = React.useState<string | null>(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("plano") : null,
   );
   if (plans.isLoading) return <Skeleton className="h-56" />;
   if (plans.error) return <ErrorAlert error={plans.error} />;
   const best = wanted ?? plans.data?.find((p) => p.recommended)?.id;
-  const busy = (id: string) => subscribe.isPending && typeof subscribe.variables === "object" && subscribe.variables.plan_id === id;
+  const busy = (id: string) => subscribe.isPending && subscribe.variables?.plan_id === id;
   return (
     <div>
     <BillingToggle value={cycle} onChange={setCycle} className="mb-5" />
@@ -266,20 +293,43 @@ function PlansGrid() {
             variant={p.id === best ? "default" : "secondary"}
             loading={busy(p.id)}
             disabled={subscribe.isPending || (needDoc && !documentOk(doc))}
-            onClick={() =>
-              subscribe.mutate({ plan_id: p.id, billing_cycle: cycle, method, cpf_cnpj: needDoc ? doc : undefined }, {
-                onSuccess: (r) => {
-                  if (r.subscription?.checkout_url) window.open(r.subscription.checkout_url, "_blank", "noopener,noreferrer");
-                },
-                onError: (e) => toast.error("Não foi possível assinar", e.message),
-              })
-            }
+            onClick={() => setConfirmPlan({ plan: p, key: newIdempotencyKey() })}
           >
             Assinar {p.name} {cycle === "annual" ? "(anual)" : ""}
           </Button>
         </Card>
       ))}
     </div>
+    <ConfirmDialog
+      open={!!confirmPlan}
+      onOpenChange={(v) => !v && !subscribe.isPending && setConfirmPlan(null)}
+      title={confirmPlan ? `Assinar o plano ${confirmPlan.plan.name}?` : "Assinar plano"}
+      description={
+        confirmPlan
+          ? `Cobrança ${cycle === "annual" ? "anual" : "mensal"} de ${formatBRL(planCharge(confirmPlan.plan, cycle === "annual"))} ` +
+            `via ${method === "pix" ? "Pix" : method === "boleto" ? "boleto" : "cartão"}, renovada automaticamente até você cancelar. ` +
+            `${formatCredits(confirmPlan.plan.monthly_credits)} por mês, liberados somente após a confirmação do pagamento.`
+          : undefined
+      }
+      confirmLabel="Confirmar assinatura"
+      loading={subscribe.isPending}
+      onConfirm={() => {
+        if (!confirmPlan) return;
+        subscribe.mutate(
+          { plan_id: confirmPlan.plan.id, billing_cycle: cycle, method, cpf_cnpj: needDoc ? doc : undefined, idempotencyKey: confirmPlan.key },
+          {
+            onSuccess: (r) => {
+              setConfirmPlan(null);
+              if (r.subscription?.checkout_url) window.open(r.subscription.checkout_url, "_blank", "noopener,noreferrer");
+            },
+            onError: (e) => {
+              setConfirmPlan(null);
+              toast.error("Não foi possível assinar", e.message);
+            },
+          },
+        );
+      }}
+    />
     </div>
   );
 }
@@ -312,6 +362,10 @@ function UpgradeDialog({ planId, onClose }: { planId: string | null; onClose: ()
   const quote = useUpgradeQuote(planId);
   const upgrade = useUpgrade();
   const [method, setMethod] = React.useState<PayMethod>("pix");
+  // nova chave a cada upgrade aberto; repetir o clique no mesmo diálogo reusa a chave (mesma operação)
+  const [keyFor, setKeyFor] = React.useState({ planId, key: newIdempotencyKey() });
+  if (keyFor.planId !== planId) setKeyFor({ planId, key: newIdempotencyKey() });
+  const key = keyFor.key;
   const q = quote.data;
   return (
     <ConfirmDialog
@@ -322,7 +376,7 @@ function UpgradeDialog({ planId, onClose }: { planId: string | null; onClose: ()
       loading={upgrade.isPending}
       onConfirm={() => {
         if (!planId || !q) return;
-        upgrade.mutate({ plan_id: planId, method }, {
+        upgrade.mutate({ plan_id: planId, method, idempotencyKey: key }, {
           onSuccess: (r) => {
             onClose();
             const url = r.subscription.pending_upgrade?.checkout_url;
