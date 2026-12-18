@@ -442,6 +442,7 @@ export interface Character extends CharacterIn {
   id: UUID;
   voice: string | null;
   created_at: string;
+  reference_url: string | null;
 }
 
 export type NotificationCategory = "social" | "chat" | "projects" | "billing" | "admin";

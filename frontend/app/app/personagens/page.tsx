@@ -3,7 +3,7 @@ import * as React from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Pencil, Plus, Trash2, Users } from "lucide-react";
+import { ImagePlus, Pencil, Plus, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -14,10 +14,10 @@ import { FieldError, Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/empty-state";
-import { ErrorAlert } from "@/components/api-error";
+import { ErrorAlert, errorMessage } from "@/components/api-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { useCharacters, useDeleteCharacter, useSaveCharacter } from "@/hooks/use-misc";
+import { useCharacterReference, useCharacters, useDeleteCharacter, useSaveCharacter } from "@/hooks/use-misc";
 import type { Character } from "@/lib/types";
 
 const schema = z.object({
@@ -80,6 +80,50 @@ function CharacterForm({ initial, onDone }: { initial: Character | null; onDone:
   );
 }
 
+function ReferenceImage({ character }: { character: Character }) {
+  const ref = React.useRef<HTMLInputElement>(null);
+  const mut = useCharacterReference();
+  const send = (file: File | null) =>
+    mut.mutate(
+      { id: character.id, file },
+      {
+        onSuccess: () => toast.success(file ? "Imagem de referência salva." : "Imagem de referência removida."),
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    );
+  return (
+    <div className="flex items-center gap-3">
+      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-line bg-bg">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {character.reference_url ? <img src={character.reference_url} alt={`Referência de ${character.name}`} className="h-full w-full object-cover" /> : <ImagePlus className="size-5 text-fg-muted" />}
+      </div>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) send(f);
+          e.target.value = "";
+        }}
+      />
+      <div className="flex flex-col items-start gap-1">
+        <Button type="button" variant="outline" size="sm" loading={mut.isPending} onClick={() => ref.current?.click()}>
+          {character.reference_url ? "Trocar referência" : "Enviar referência"}
+        </Button>
+        {character.reference_url ? (
+          <button type="button" className="text-xs text-fg-muted hover:text-fg" disabled={mut.isPending} onClick={() => send(null)}>
+            Remover
+          </button>
+        ) : (
+          <p className="text-xs text-fg-muted">Foto ou arte do personagem: a IA mantém a aparência em todas as cenas.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function CharactersPage() {
   const list = useCharacters();
   const del = useDeleteCharacter();
@@ -131,6 +175,7 @@ export default function CharactersPage() {
               </div>
               {c.description && <p className="line-clamp-3 text-sm text-fg-muted">{c.description}</p>}
               {c.visual_traits && <p className="line-clamp-2 text-xs text-brand-light/80">{c.visual_traits}</p>}
+              <ReferenceImage character={c} />
             </Card>
           ))}
         </div>

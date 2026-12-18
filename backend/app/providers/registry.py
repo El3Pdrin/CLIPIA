@@ -25,7 +25,9 @@ def get_llm():
 
 @lru_cache
 def get_image():
-    return {"mock": media_ai.MockImage}.get(get_settings().provider("image"), media_ai.NoImage)()
+    from app.providers.gemini_image import GeminiImage
+
+    return {"gemini": GeminiImage, "mock": media_ai.MockImage}.get(get_settings().provider("image"), media_ai.NoImage)()
 
 
 @lru_cache

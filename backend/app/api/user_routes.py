@@ -3,7 +3,7 @@ import time
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -55,7 +55,7 @@ from app.schemas import (
     TransactionOut,
     WalletOut,
 )
-from app.services import cost_engine, credit_alerts, credits, entitlements, library, payments, pricing, subscriptions
+from app.services import characters, cost_engine, credit_alerts, credits, entitlements, library, payments, pricing, subscriptions
 from app.services import notifications as notif
 from app.services.community import profile_stats
 
@@ -484,7 +484,8 @@ def _char(db, user, cid) -> VideoCharacter:
 
 @router.get("/characters", response_model=list[CharacterOut], tags=["characters"])
 def list_characters(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return list(db.scalars(select(VideoCharacter).where(VideoCharacter.user_id == user.id).order_by(VideoCharacter.name)))
+    rows = db.scalars(select(VideoCharacter).where(VideoCharacter.user_id == user.id).order_by(VideoCharacter.name))
+    return [characters.serialize(db, c) for c in rows]
 
 
 @router.post("/characters", response_model=CharacterOut, status_code=201, tags=["characters"])
@@ -494,12 +495,12 @@ def create_character(data: CharacterIn, user: User = Depends(require_tool("chara
     c = VideoCharacter(user_id=user.id, **data.model_dump())
     db.add(c)
     db.commit()
-    return c
+    return characters.serialize(db, c)
 
 
 @router.get("/characters/{cid}", response_model=CharacterOut, tags=["characters"])
 def get_character(cid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _char(db, user, cid)
+    return characters.serialize(db, _char(db, user, cid))
 
 
 @router.patch("/characters/{cid}", response_model=CharacterOut, tags=["characters"])
@@ -508,12 +509,32 @@ def update_character(cid: uuid.UUID, data: CharacterIn, user: User = Depends(cur
     for k, v in data.model_dump().items():
         setattr(c, k, v)
     db.commit()
-    return c
+    return characters.serialize(db, c)
+
+
+@router.post("/characters/{cid}/reference", response_model=CharacterOut, tags=["characters"],
+            dependencies=[Depends(limiter("upload"))])
+def set_character_reference(cid: uuid.UUID, file: UploadFile = File(...), user: User = Depends(require_tool("characters")),
+                            db: Session = Depends(get_db)):
+    c = _char(db, user, cid)
+    characters.set_reference(db, c, file)
+    db.commit()
+    return characters.serialize(db, c)
+
+
+@router.delete("/characters/{cid}/reference", response_model=CharacterOut, tags=["characters"])
+def delete_character_reference(cid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _char(db, user, cid)
+    characters.remove_reference(db, c)
+    db.commit()
+    return characters.serialize(db, c)
 
 
 @router.delete("/characters/{cid}", status_code=204, tags=["characters"])
 def delete_character(cid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    db.delete(_char(db, user, cid))
+    c = _char(db, user, cid)
+    characters.remove_reference(db, c)
+    db.delete(c)
     db.commit()
     return Response(status_code=204)
 

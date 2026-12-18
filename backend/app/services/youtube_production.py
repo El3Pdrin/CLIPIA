@@ -34,7 +34,7 @@ from app.models import (
     GenerationJob, User, VideoAsset, VideoCharacter, VideoProject, VideoScene, YoutubeChannel, YoutubeIdea, YoutubeTemplate,
 )
 from app.providers import registry
-from app.services import pricing
+from app.services import characters, pricing
 from app.services import youtube_styles as styles
 from app.services import youtube_templates as tpl
 from app.services.jobs import add_cost, add_log, create_job, set_stage
@@ -790,10 +790,12 @@ def _visual_prompt(project: VideoProject, sc: VideoScene) -> str:
 def _gen_image(db: Session, job: GenerationJob, project: VideoProject, sc: VideoScene, work: str) -> None:
     img = registry.get_image()
     path = os.path.join(work, f"img_{sc.index}.png")
+    refs = characters.reference_paths(db, job.user_id, sc.character_ids, work)
     r = img.generate_image(prompt=_visual_prompt(project, sc), aspect=project.settings.get("aspect", "16:9"), out_path=path,
-                           label=sc.title or f"Cena {sc.index + 1}")
-    add_log(job, "images", f"Imagem da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
-    job.provider_cost_cents += r.cost_cents
+                           label=sc.title or f"Cena {sc.index + 1}", references=refs)
+    add_log(job, "images", f"Imagem da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live",
+            references=len(refs))
+    add_cost(job, r)
     a = _store(db, job.user_id, project, path, f"users/{job.user_id}/projects/{project.id}/images/{sc.id}-{job.id}.png",
                "image/png", "image", scene_id=sc.id, is_mock=r.is_mock)
     sc.image_asset_id = a.id
@@ -1102,6 +1104,7 @@ def _run_thumbnails(db: Session, job: GenerationJob, project: VideoProject, coun
         p = os.path.join(work, f"thumbbase_{i}.png")
         r = img.generate_image(prompt=_thumb_prompt(project, extra, i), aspect="16:9", out_path=p, label=f"Thumbnail {i + 1}")
         add_log(job, "thumbnail", f"Variação {i + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
+        add_cost(job, r)
         base = _store(db, project.user_id, project, p, f"users/{project.user_id}/projects/{project.id}/thumbnails/base-{uuid.uuid4().hex}.png",
                       "image/png", "image", is_mock=r.is_mock, meta={"role": "thumbnail_base"})
         out.append(_save_thumbnail(db, project, base, design, "ai", work, is_mock=r.is_mock))

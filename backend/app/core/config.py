@@ -44,7 +44,15 @@ class Settings(BaseSettings):
     # Provedores de IA
     AI_PROVIDER_MODE: Literal["mock", "live"] = "mock"
     LLM_PROVIDER: str | None = None  # mock | anthropic
-    IMAGE_PROVIDER: str | None = None  # mock | none
+    IMAGE_PROVIDER: str | None = None  # gemini | mock | none
+    GEMINI_API_KEY: str | None = None  # chave exclusiva do Gemini API (plano pago: dados não usados para treino)
+    GEMINI_IMAGE_MODEL: str = "gemini-nano-banana-2.1"
+    GEMINI_IMAGE_SIZE: str = "1K"  # 1K = 1120 tokens de saída por imagem (US$0,0336); 2K reduz a margem
+    GEMINI_API_REVISION: str = "2026-05-20"  # revisão fixa da Interactions API usada na documentação oficial
+    GEMINI_IMAGE_TIMEOUT_SECONDS: int = 300  # a documentação recomenda 300 s ou mais
+    GEMINI_USD_PER_MILLION_INPUT: float = 1.50  # texto/imagem de entrada (ai.google.dev pricing, 12/2026)
+    GEMINI_USD_PER_MILLION_OUTPUT_TEXT: float = 7.50  # texto e raciocínio
+    GEMINI_USD_PER_MILLION_OUTPUT_IMAGE: float = 30.0  # imagem de saída
     ANIMATION_PROVIDER: str | None = None  # mock | none
     TTS_PROVIDER: str | None = None  # polly | mock | none
     POLLY_ACCESS_KEY_ID: str | None = None  # usuário IAM exclusivo (somente polly:SynthesizeSpeech), separado do R2
@@ -267,7 +275,10 @@ class Settings(BaseSettings):
             errors.append("TRANSCRIPTION_PROVIDER=deepgram exige DEEPGRAM_API_KEY")
         if self.provider("tts") == "polly" and not (self.POLLY_ACCESS_KEY_ID and self.POLLY_SECRET_ACCESS_KEY):
             errors.append("TTS_PROVIDER=polly exige POLLY_ACCESS_KEY_ID e POLLY_SECRET_ACCESS_KEY")
-        if (self.provider("transcription") == "deepgram" or self.provider("tts") == "polly") and self.USD_BRL_RATE <= 0:
+        if self.provider("image") == "gemini" and not self.GEMINI_API_KEY:
+            errors.append("IMAGE_PROVIDER=gemini exige GEMINI_API_KEY")
+        if (self.provider("transcription") == "deepgram" or self.provider("tts") == "polly"
+                or self.provider("image") == "gemini") and self.USD_BRL_RATE <= 0:
             errors.append("USD_BRL_RATE é obrigatório com provedores cobrados em dólar (custo real no relatório financeiro)")
         return errors
 

@@ -14,7 +14,7 @@ class MockImage(ImageProvider):
     name = "mock-image"
     is_mock = True
 
-    def generate_image(self, *, prompt, aspect, out_path, label):
+    def generate_image(self, *, prompt, aspect, out_path, label, references=None):
         from PIL import Image, ImageDraw
 
         w, h = _SIZES.get(aspect, (720, 1280))
@@ -32,7 +32,7 @@ class MockImage(ImageProvider):
             d.text((40, y), prompt[i : i + 48], fill=(161, 161, 170))
             y += 22
         img.save(out_path, "PNG")
-        return ProviderResult(provider=self.name, is_mock=True)
+        return ProviderResult(provider=self.name, is_mock=True, data={"references": len(references or [])})
 
 
 class MockAnimation(AnimationProvider):

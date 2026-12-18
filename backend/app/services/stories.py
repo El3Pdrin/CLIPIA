@@ -17,7 +17,7 @@ from app.media import ffmpeg
 from app.models import GenerationJob, User, VideoAsset, VideoCharacter, VideoEdit, VideoProject, VideoScene
 from app.providers import registry
 from app.schemas import StoryScript
-from app.services import cost_engine, pricing
+from app.services import characters, cost_engine, pricing
 from app.services.jobs import add_cost, add_log, assert_project_idle, create_job, set_stage
 
 
@@ -289,11 +289,15 @@ def _gen_image(db, job, project, sc, work) -> None:
     path = os.path.join(work, f"img_{sc.index}.png")
     chars = []
     if sc.character_ids:
-        chars = list(db.scalars(select(VideoCharacter).where(VideoCharacter.id.in_([uuid.UUID(c) for c in sc.character_ids]))))
+        chars = list(db.scalars(select(VideoCharacter).where(VideoCharacter.user_id == job.user_id,
+                                                             VideoCharacter.id.in_([uuid.UUID(c) for c in sc.character_ids]))))
     prompt = sc.visual_prompt + "".join(f" | {c.name}: {c.visual_traits}" for c in chars if c.visual_traits)
-    r = img.generate_image(prompt=prompt, aspect=project.settings.get("aspect", "9:16"), out_path=path, label=sc.title or f"Cena {sc.index + 1}")
-    add_log(job, "images", f"Imagem cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
-    job.provider_cost_cents += r.cost_cents
+    refs = characters.reference_paths(db, job.user_id, sc.character_ids, work)
+    r = img.generate_image(prompt=prompt, aspect=project.settings.get("aspect", "9:16"), out_path=path,
+                           label=sc.title or f"Cena {sc.index + 1}", references=refs)
+    add_log(job, "images", f"Imagem cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live",
+            references=len(refs))
+    add_cost(job, r)
     key = f"users/{job.user_id}/projects/{project.id}/images/{sc.id}-{job.id}.png"
     registry.get_storage().put_file(path, key, "image/png")
     a = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="image", storage_key=key,

@@ -1,6 +1,6 @@
 "use client";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, uploadWithProgress } from "@/lib/api";
 import type { Character, CharacterIn, NotificationCategory, NotificationPage, NotificationPrefs } from "@/lib/types";
 
 export function useCharacters() {
@@ -14,6 +14,17 @@ export function useSaveCharacter() {
       v.id
         ? api<Character>(`/characters/${v.id}`, { method: "PATCH", body: v.body })
         : api<Character>("/characters", { method: "POST", body: v.body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["characters"] }),
+  });
+}
+
+export function useCharacterReference() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; file: File | null }) =>
+      v.file
+        ? uploadWithProgress<Character>(`/characters/${v.id}/reference`, v.file).promise
+        : api<Character>(`/characters/${v.id}/reference`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["characters"] }),
   });
 }

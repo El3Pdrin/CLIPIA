@@ -441,6 +441,7 @@ class CharacterOut(ORM):
     visual_traits: str
     voice: str | None
     created_at: datetime
+    reference_url: str | None = None
 
 
 # ---------- Notificações ----------
