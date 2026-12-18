@@ -279,7 +279,7 @@ def test_custom_caption_applies_only_to_the_edited_clip(client):
 
 
 # ---------------------------------------------------------------- 5. AI Video 3D: animação usada no render
-def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch):
+def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch, tmp_path):
     from app.media import ffmpeg
 
     anim = registry.get_animation()
@@ -309,7 +309,7 @@ def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch):
     monkeypatch.setattr(ffmpeg, "_run", lambda args, **k: runs.append(args))
     ffmpeg.render_story([{"image": "img.png", "video": "anim.mp4", "duration": 5, "caption": None, "audio": "voz.mp3"},
                          {"image": "img2.png", "video": None, "duration": 5, "caption": None, "audio": None}],
-                        "out.mp4", "9:16", str(Path.cwd()))
+                        "out.mp4", "9:16", str(tmp_path))
     first, second = runs[0], runs[1]
     assert first[first.index("-stream_loop") + 3] == "anim.mp4" and "zoompan" not in first[first.index("-vf") + 1]
     assert first[first.index("-map") + 1] == "0:v:0" and "1:a:0" in first
