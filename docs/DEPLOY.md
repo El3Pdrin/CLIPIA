@@ -96,7 +96,8 @@ Sem credenciais, o recurso fica **indisponível**: a API responde 503 com uma me
 | Recurso | Variáveis | Sem credencial |
 |---|---|---|
 | Roteiros por IA (Vídeo 3D) | `AI_PROVIDER_MODE=live`, `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` | geração bloqueada, sem cobrança |
-| Imagem, animação, voz, transcrição | `IMAGE_PROVIDER`, `ANIMATION_PROVIDER`, `TTS_PROVIDER`, `TRANSCRIPTION_PROVIDER` | ainda não há provedor live integrado; esses jobs ficam indisponíveis em produção |
+| Transcrição (AI Clips, legenda karaokê) | `TRANSCRIPTION_PROVIDER=deepgram`, `DEEPGRAM_API_KEY`, `USD_BRL_RATE` (tarifa em `DEEPGRAM_USD_PER_MINUTE`) | AI Clips indisponível, sem cobrança |
+| Imagem, animação, voz | `IMAGE_PROVIDER`, `ANIMATION_PROVIDER`, `TTS_PROVIDER` | ainda não há provedor live integrado; esses jobs ficam indisponíveis em produção |
 | Pagamentos (pacotes, Pix, cartão, assinatura) | `PAYMENT_PROVIDER=mercadopago`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` | compras e assinaturas indisponíveis |
 | Estúdio YouTube: Caçador de Ideias | `YOUTUBE_API_KEY` (chave de API restrita à YouTube Data API v3); opcionais `YOUTUBE_DAILY_QUOTA`, `YOUTUBE_SEARCHES_PER_USER_DAY`, `YOUTUBE_SEARCH_CACHE_SECONDS` | pesquisa indisponível (ideias salvas continuam) |
 | Estúdio YouTube: conectar canais | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY` (pacote `cryptography`) | conexão de canais indisponível |

@@ -194,7 +194,11 @@ def _clip_segments(transcript: list[dict], start: float, end: float) -> list[dic
     for seg in transcript:
         if seg["end"] <= start or seg["start"] >= end:
             continue
-        out.append({"start": max(0, seg["start"] - start), "end": min(end, seg["end"]) - start, "text": seg["text"]})
+        item = {"start": max(0, seg["start"] - start), "end": min(end, seg["end"]) - start, "text": seg["text"]}
+        if seg.get("words"):
+            item["words"] = [{"start": round(w["start"] - start, 3), "end": round(min(end, w["end"]) - start, 3), "text": w["text"]}
+                             for w in seg["words"] if w["start"] >= start and w["start"] < end]
+        out.append(item)
     return out
 
 
@@ -218,7 +222,10 @@ def _render_one(db: Session, job: GenerationJob, project: VideoProject, scene: V
             segs = _clip_segments(transcript, scene.start_seconds, scene.end_seconds)
             if scene.caption and scene.caption.strip() and _custom_caption(db, scene):
                 segs = [{"start": 0, "end": scene.end_seconds - scene.start_seconds, "text": scene.caption}]
-            if segs:
+            if segs and opts.get("caption_style") in CUSTOM_CAPTION_STYLES and all(s.get("words") for s in segs):
+                srt = os.path.join(work, f"clip_{scene.index}.ass")  # karaokê: palavra a palavra no tempo da fala
+                ffmpeg.write_ass_karaoke(segs, srt)
+            elif segs:
                 srt = os.path.join(work, f"clip_{scene.index}.srt")
                 ffmpeg.write_srt(segs, srt)
         ffmpeg.cut_clip(src_path, out, scene.start_seconds, scene.end_seconds, opts.get("aspect", "9:16"), scene.reframe_x,
@@ -286,6 +293,9 @@ def handle_process(db: Session, job: GenerationJob) -> None:
         r = tr.transcribe(media_path=src_path or "", duration_seconds=src.duration_seconds or 60, language=opts.get("language", "pt-BR"))
         transcript = r.data["segments"]
         add_log(job, "transcribe", f"{len(transcript)} segmentos", provider=r.provider, mode="mock" if r.is_mock else "live")
+        add_cost(job, r)
+        if not transcript:
+            raise UserInputError("Nenhuma fala foi identificada no áudio do vídeo")
         tpath = os.path.join(work, "transcript.json")
         Path(tpath).write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
         tkey = f"users/{job.user_id}/projects/{project.id}/transcript-{job.id}.json"

@@ -40,7 +40,9 @@ def get_tts():
 
 @lru_cache
 def get_transcription():
-    return {"mock": media_ai.MockTranscription}.get(get_settings().provider("transcription"), media_ai.NoTranscription)()
+    from app.providers.deepgram import DeepgramTranscription
+
+    return {"deepgram": DeepgramTranscription, "mock": media_ai.MockTranscription}.get(get_settings().provider("transcription"), media_ai.NoTranscription)()
 
 
 @lru_cache

@@ -17,7 +17,7 @@ FONT_CANDIDATES = [
 CAPTION_STYLES = {
     "bold": "Fontname=DejaVu Sans,Fontsize=16,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Alignment=2,MarginV=60",
     "minimal": "Fontname=DejaVu Sans,Fontsize=12,PrimaryColour=&H00FFFFFF,BorderStyle=3,BackColour=&H80000000,Alignment=2,MarginV=50",
-    "karaoke": "Fontname=DejaVu Sans,Fontsize=18,Bold=1,PrimaryColour=&H00FDB5C4,OutlineColour=&H00ED3A7C,BorderStyle=1,Outline=3,Alignment=2,MarginV=70",
+    "karaoke": "Fontname=DejaVu Sans,Fontsize=18,Bold=1,PrimaryColour=&H00FDB5C4,SecondaryColour=&H00FFFFFF,OutlineColour=&H00ED3A7C,BorderStyle=1,Outline=3,Alignment=2,MarginV=70",
 }
 
 
@@ -84,6 +84,54 @@ def write_srt(segments: list[dict], path: str) -> None:
         text = "\n".join(textwrap.wrap(seg["text"], 32)) or " "
         lines.append(f"{i}\n{_fmt_ts(seg['start'])} --> {_fmt_ts(seg['end'])}\n{text}\n")
     Path(path).write_text("\n".join(lines), encoding="utf-8")
+
+
+def _fmt_ass_ts(t: float) -> str:
+    cs = int(round(max(0.0, t) * 100))
+    h, cs = divmod(cs, 360_000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _ass_text(text: str) -> str:
+    return text.replace("\\", "").replace("{", "").replace("}", "").replace("\n", " ").strip()
+
+
+def write_ass_karaoke(segments: list[dict], path: str, max_chars: int = 32) -> None:
+    """Legenda karaokê (ASS, tag \\k): cada palavra acende no instante em que é falada.
+    segments: [{start, end, text, words: [{start, end, text}]}] (tempos relativos ao corte)."""
+    events = []
+    for seg in segments:
+        words = [w for w in seg.get("words") or [] if _ass_text(w.get("text", ""))]
+        lines, cur = [], []
+        for w in words:
+            if cur and len(" ".join(_ass_text(x["text"]) for x in cur + [w])) > max_chars:
+                lines.append(cur)
+                cur = []
+            cur.append(w)
+        if cur:
+            lines.append(cur)
+        for line in lines:
+            start, end = line[0]["start"], max(line[-1]["end"], line[0]["start"] + 0.2)
+            parts = []
+            for i, w in enumerate(line):
+                nxt = line[i + 1]["start"] if i + 1 < len(line) else end
+                parts.append(f"{{\\k{max(1, round((nxt - w['start']) * 100))}}}{_ass_text(w['text'])}")
+            events.append(f"Dialogue: 0,{_fmt_ass_ts(start)},{_fmt_ass_ts(end)},Default,,0,0,0,,{' '.join(parts)}")
+    Path(path).write_text("\n".join([
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 384", "PlayResY: 288", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
+        "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Default,DejaVu Sans,18,&H00FDB5C4,&H00FFFFFF,&H00ED3A7C,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,10,10,70,1", "",
+        "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *events, "",
+    ]), encoding="utf-8")
+
+
+def extract_audio(src: str, out: str) -> None:
+    """Somente a trilha de áudio, mono 16 kHz MP3: arquivo pequeno para envio à transcrição."""
+    _run([get_settings().FFMPEG_BIN, "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", out])
 
 
 def _crop_scale(aspect: str, reframe_x: float) -> str:

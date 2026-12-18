@@ -47,7 +47,12 @@ class Settings(BaseSettings):
     IMAGE_PROVIDER: str | None = None  # mock | none
     ANIMATION_PROVIDER: str | None = None  # mock | none
     TTS_PROVIDER: str | None = None  # mock | none
-    TRANSCRIPTION_PROVIDER: str | None = None  # mock | none
+    TRANSCRIPTION_PROVIDER: str | None = None  # deepgram | mock | none
+    DEEPGRAM_API_KEY: str | None = None
+    DEEPGRAM_MODEL: str = "nova-3"
+    DEEPGRAM_USD_PER_MINUTE: float = 0.0043  # tarifa pay-as-you-go do Nova-3 monolíngue (deepgram.com/pricing, 12/2026)
+    DEEPGRAM_TIMEOUT_SECONDS: int = 900  # o Deepgram encerra processamentos acima de 10 min (HTTP 504)
+    USD_BRL_RATE: float = 0.0  # câmbio para registrar em reais o custo de provedores cobrados em dólar
     ANTHROPIC_API_KEY: str | None = None
     ANTHROPIC_MODEL: str = "claude-opus-5-5"
     ANTHROPIC_EFFORT: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
@@ -254,6 +259,11 @@ class Settings(BaseSettings):
             errors.append("ASAAS_ENV=sandbox não pode receber pagamentos em produção")
         if self.PAYMENT_PROVIDER == "mock":
             errors.append("PAYMENT_PROVIDER=mock não pode ser usado em produção")
+        if self.provider("transcription") == "deepgram":
+            if not self.DEEPGRAM_API_KEY:
+                errors.append("TRANSCRIPTION_PROVIDER=deepgram exige DEEPGRAM_API_KEY")
+            if self.USD_BRL_RATE <= 0:
+                errors.append("USD_BRL_RATE é obrigatório com provedores cobrados em dólar (custo real no relatório financeiro)")
         return errors
 
     def environment_errors(self) -> list[str]:
