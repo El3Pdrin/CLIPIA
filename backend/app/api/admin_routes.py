@@ -3,7 +3,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -296,13 +296,18 @@ def finance(admin: User = Depends(admin_user), db: Session = Depends(get_db)):
     # custo real de API (somente jobs reais) x receita equivalente dos créditos consumidos
     rev_credit = cost_engine.revenue_per_credit_cents()
     ops = []
-    for jt, n, cost_c, cr in db.execute(
-            select(GenerationJob.type, func.count(), func.coalesce(func.sum(GenerationJob.provider_cost_cents), 0),
-                   func.coalesce(func.sum(GenerationJob.cost_credits), 0))
-            .where(GenerationJob.status == "succeeded", GenerationJob.is_mock.is_(False)).group_by(GenerationJob.type)).all():
+    # custo: todos os jobs reais (falhas e reembolsos também consomem o fornecedor); receita: só os concluídos
+    ok = GenerationJob.status == "succeeded"
+    for jt, n, cost_c, cr, lost_c in db.execute(
+            select(GenerationJob.type, func.count(case((ok, 1))), func.coalesce(func.sum(GenerationJob.provider_cost_cents), 0),
+                   func.coalesce(func.sum(case((ok, GenerationJob.cost_credits), else_=0)), 0),
+                   func.coalesce(func.sum(case((ok, 0), else_=GenerationJob.provider_cost_cents)), 0))
+            .where(GenerationJob.is_mock.is_(False), GenerationJob.status.in_(("succeeded", "failed")))
+            .group_by(GenerationJob.type)).all():
         revenue = cr * rev_credit
-        m = None if not cost_c or not revenue else round(100 * (1 - cost_c / revenue), 1)
-        ops.append({"type": jt, "jobs": n, "credits": cr, "provider_cost_cents": cost_c, "revenue_equiv_cents": round(revenue),
+        m = None if not cost_c else (round(100 * (1 - cost_c / revenue), 1) if revenue else -100.0)
+        ops.append({"type": jt, "jobs": n, "credits": cr, "provider_cost_cents": cost_c, "failed_cost_cents": lost_c,
+                    "revenue_equiv_cents": round(revenue),
                     "margin_percent": m, "below_target": m is not None and m < pricing.value("TARGET_MARGIN_PERCENT"),
                     "status": "ok" if m is not None else "pending"})
     api_cost = sum(o["provider_cost_cents"] for o in ops)

@@ -511,6 +511,9 @@ class ModelCostIn(BaseModel):
     tts_minute_cents: float = Field(default=0, ge=0, le=100_000)
     render_minute_cents: float = Field(default=0, ge=0, le=100_000)
     fixed_cents: float = Field(default=0, ge=0, le=1_000_000)
+    # LLM: preço por milhão de tokens (centavos), conforme a tabela vigente do fornecedor
+    input_mtok_cents: float = Field(default=0, ge=0, le=1_000_000)
+    output_mtok_cents: float = Field(default=0, ge=0, le=1_000_000)
     retry_factor: float = Field(default=1.0, ge=1.0, le=3.0)
     active: bool = True
 

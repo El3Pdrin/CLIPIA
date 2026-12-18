@@ -25,6 +25,8 @@ interface Finance {
     jobs: number;
     credits: number;
     provider_cost_cents: number;
+    /** Parte do custo gasta em jobs que falharam e foram reembolsados. */
+    failed_cost_cents: number;
     revenue_equiv_cents: number;
     margin_percent: number | null;
     below_target: boolean;
@@ -118,6 +120,7 @@ export default function AdminFinancePage() {
                     <th className="p-3 text-right font-medium">Jobs</th>
                     <th className="p-3 text-right font-medium">Créditos</th>
                     <th className="p-3 text-right font-medium">Custo API</th>
+                    <th className="p-3 text-right font-medium">Perdido em falhas</th>
                     <th className="p-3 text-right font-medium">Receita equiv.</th>
                     <th className="p-3 text-right font-medium">Margem</th>
                   </tr>
@@ -129,6 +132,7 @@ export default function AdminFinancePage() {
                       <td className="p-3 text-right">{formatNumber(o.jobs)}</td>
                       <td className="p-3 text-right">{formatNumber(o.credits)}</td>
                       <td className="p-3 text-right">{formatBRL(o.provider_cost_cents)}</td>
+                      <td className="p-3 text-right">{formatBRL(o.failed_cost_cents ?? 0)}</td>
                       <td className="p-3 text-right">{formatBRL(o.revenue_equiv_cents)}</td>
                       <td className="p-3 text-right">
                         {o.margin_percent === null ? (

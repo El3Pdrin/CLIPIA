@@ -20,7 +20,7 @@ from app.core.errors import DomainError, NotFound, ProviderNotConfigured, UserIn
 from app.models import GenerationJob, User, VideoAsset, YoutubeStyle, YoutubeTemplate, utcnow
 from app.providers import registry
 from app.services import pricing
-from app.services.jobs import create_job, set_stage
+from app.services.jobs import add_cost, create_job, set_stage
 
 HEX = r"^#[0-9A-Fa-f]{6}$"
 MAX_CUSTOM = 30
@@ -499,6 +499,7 @@ def handle_analysis(db: Session, job: GenerationJob) -> None:
         raise UserInputError("Os quadros da referência não estão mais disponíveis.", code="frames_missing")
     r = registry.get_llm().analyze_style_reference(frames=frames, extracted_palette=st.reference.get("extracted_palette", []),
                                                    notes=st.reference.get("notes", ""), language="pt-BR")
+    add_cost(job, r)
     out = r.data["style"]
     import re
 

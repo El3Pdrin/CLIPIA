@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # Storage
     STORAGE_PROVIDER: Literal["local", "r2"] = "local"
     STORAGE_LOCAL_DIR: str = "./storage"
+    # true somente quando API e workers montam o MESMO volume persistente em STORAGE_LOCAL_DIR (ex.: docker compose
+    # em um único servidor). Em hospedagem gerenciada (Render/Railway) cada serviço tem disco próprio e efêmero: use R2.
+    STORAGE_LOCAL_SHARED: bool = False
+    # Arquivos de projetos excluídos pelo usuário são apagados do armazenamento após este prazo
+    PROJECT_FILE_RETENTION_DAYS: int = 7
     SIGNED_URL_TTL_SECONDS: int = 3600
     R2_ACCOUNT_ID: str | None = None
     R2_ACCESS_KEY_ID: str | None = None
@@ -236,6 +241,11 @@ class Settings(BaseSettings):
             errors.append("CELERY_TASK_ALWAYS_EAGER deve ser false (use o worker)")
         if self.RATE_LIMIT_ENABLED is False:
             errors.append("RATE_LIMIT_ENABLED deve ser true")
+        if self.STORAGE_PROVIDER == "local" and not self.STORAGE_LOCAL_SHARED:
+            errors.append("STORAGE_PROVIDER=local exige volume compartilhado entre API e workers (STORAGE_LOCAL_SHARED=true); "
+                          "em hospedagem gerenciada use STORAGE_PROVIDER=r2")
+        if self.STORAGE_PROVIDER == "r2" and not all((self.R2_ACCOUNT_ID, self.R2_ACCESS_KEY_ID, self.R2_SECRET_ACCESS_KEY, self.R2_BUCKET)):
+            errors.append("STORAGE_PROVIDER=r2 exige R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY e R2_BUCKET")
         if not (self.SMTP_HOST and self.SMTP_FROM):
             errors.append("SMTP_HOST e SMTP_FROM são obrigatórios (recuperação de senha e confirmação de e-mail)")
         if self.GOOGLE_CLIENT_ID and not self.TOKEN_ENCRYPTION_KEY:
@@ -311,7 +321,7 @@ class Settings(BaseSettings):
         if not self.YOUTUBE_API_KEY:
             warnings.append("YOUTUBE_API_KEY não configurada: Caçador de Ideias indisponível")
         if self.STORAGE_PROVIDER == "local":
-            warnings.append("STORAGE_PROVIDER=local: use volume persistente ou configure R2")
+            warnings.append("STORAGE_PROVIDER=local: arquivos em um único servidor; faça backup do volume ou migre para R2")
         return warnings
 
     @property

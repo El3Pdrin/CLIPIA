@@ -25,7 +25,7 @@ from app.core.errors import DomainError, NotFound, ProviderNotConfigured, UserIn
 from app.models import GenerationJob, User, YoutubeChannel, YoutubeIdea, utcnow
 from app.providers import registry
 from app.services import pricing
-from app.services.jobs import create_job, set_stage
+from app.services.jobs import add_cost, create_job, set_stage
 
 API = "https://www.googleapis.com/youtube/v3"
 COST_SEARCH = 100
@@ -484,6 +484,7 @@ def handle_analysis(db: Session, job: GenerationJob) -> None:
         raise UserInputError("A ideia foi removida antes da análise.", code="idea_missing")
     set_stage(db, job, "analyzing", 30, "Analisando o vídeo de referência")
     r = registry.get_llm().analyze_youtube_reference(reference=idea.reference, niche=idea.niche, language="pt-BR")
+    add_cost(job, r)
     analysis = r.data["analysis"]
     idea.reference = {**(idea.reference or {}), "analysis": analysis, "analyzed_at": utcnow().isoformat(), "analysis_is_mock": r.is_mock}
     job.result = {"idea_id": str(idea.id), "analysis": analysis}

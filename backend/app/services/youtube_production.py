@@ -37,7 +37,7 @@ from app.providers import registry
 from app.services import pricing
 from app.services import youtube_styles as styles
 from app.services import youtube_templates as tpl
-from app.services.jobs import add_log, create_job, set_stage
+from app.services.jobs import add_cost, add_log, create_job, set_stage
 
 KIND = "yt_scene"
 MODES = ("automatic", "assisted", "custom")
@@ -421,6 +421,7 @@ def _run_script(db: Session, job: GenerationJob, project: VideoProject, scene_li
     r = registry.get_llm().generate_youtube_script(theme=project.settings["theme"], brief=brief, scene_count=n,
                                                    language=project.settings.get("language", "pt-BR"))
     add_log(job, "script", "Roteiro recebido", provider=r.provider, mode="mock" if r.is_mock else "live", usage=r.data.get("usage"))
+    add_cost(job, r)
     script = _validate_script(r.data["script"], r.provider, scene_limit=n)
     set_stage(db, job, "scenes", 70, "Dividindo em cenas")
     _save_script(db, project, script, replace=True)
@@ -441,6 +442,7 @@ def handle_tool(db: Session, job: GenerationJob) -> None:
     r = registry.get_llm().revise_youtube_script(script=_script_for_llm(db, project), action=p["action"], instruction=p.get("instruction", ""),
                                                  brief=project.settings["brief"], language=project.settings.get("language", "pt-BR"))
     add_log(job, "script", f"Ferramenta {p['action']}", provider=r.provider, mode="mock" if r.is_mock else "live", usage=r.data.get("usage"))
+    add_cost(job, r)
     script = _validate_script(r.data["script"], r.provider)
     if p["action"] == "change_language":
         lang = p.get("instruction", "").strip()
@@ -1210,6 +1212,7 @@ def handle_metadata(db: Session, job: GenerationJob) -> None:
     r = registry.get_llm().generate_youtube_metadata(script=_script_for_llm(db, project), brief=project.settings["brief"],
                                                      language=project.settings.get("language", "pt-BR"))
     add_log(job, "metadata", "Metadados recebidos", provider=r.provider, mode="mock" if r.is_mock else "live", usage=r.data.get("usage"))
+    add_cost(job, r)
     m = r.data["metadata"]
     titles = [str(t).strip()[:100] for t in m.get("titles", []) if str(t).strip()][:8]
     if not titles:
@@ -1331,6 +1334,7 @@ def handle_auto(db: Session, job: GenerationJob) -> None:
         set_stage(db, job, "metadata", 95, "Preparando títulos e descrição")
         r = registry.get_llm().generate_youtube_metadata(script=_script_for_llm(db, project), brief=project.settings["brief"],
                                                          language=project.settings.get("language", "pt-BR"))
+        add_cost(job, r)
         m = r.data["metadata"]
         titles = [str(t).strip()[:100] for t in m.get("titles", []) if str(t).strip()][:8] or [project.title]
         meta = {"titles": titles, "selected_title": titles[0], "description_intro": str(m.get("description_intro", ""))[:1500],

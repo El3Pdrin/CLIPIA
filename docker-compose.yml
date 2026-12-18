@@ -10,6 +10,8 @@ x-backend: &backend
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-clipia}:${POSTGRES_PASSWORD:-clipia}@db:5432/${POSTGRES_DB:-clipia}
     REDIS_URL: redis://redis:6379/0
     STORAGE_LOCAL_DIR: /data/storage
+    # API e workers montam o mesmo volume "storage" (abaixo): armazenamento local compartilhado.
+    STORAGE_LOCAL_SHARED: "true"
     WORK_DIR: /data/work
   volumes:
     - storage:/data/storage
@@ -70,10 +72,41 @@ services:
         condition: service_healthy
 
   worker:
+    # Gerações (renders com FFmpeg). Fila "default" só com jobs de usuário.
     <<: *backend
-    command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "default", "--concurrency", "2", "--loglevel", "INFO"]
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "default", "--concurrency", "${WORKER_CONCURRENCY:-2}", "--loglevel", "INFO"]
     healthcheck:
-      disable: true
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+    # Encerramento seguro: SIGTERM = warm shutdown; renders em andamento têm este prazo para terminar.
+    # Passado o prazo, o job interrompido é detectado (heartbeat) e os créditos são devolvidos.
+    stop_grace_period: ${WORKER_STOP_GRACE:-30m}
+    deploy:
+      resources:
+        limits:
+          cpus: "${WORKER_CPUS:-2}"
+          memory: ${WORKER_MEMORY:-4g}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker-maintenance:
+    # Rotinas (expiração de jobs, créditos, assinaturas, limpeza) e publicações agendadas no YouTube:
+    # fila própria, para não esperar horas atrás de renders.
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "-Q", "maintenance", "--concurrency", "2", "--loglevel", "INFO"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+    stop_grace_period: 10m
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -40,13 +40,15 @@ docker compose logs -f api
 A ordem de inicialização é:
 1. `db` e `redis` ficam saudáveis.
 2. `migrate` roda `alembic upgrade head` uma vez.
-3. `api`, `worker`, `worker-billing` (reconciliação de pagamentos, fila `billing`) e `beat` sobem.
+3. `api`, `worker` (gerações, fila `default`), `worker-maintenance` (rotinas e publicações agendadas no YouTube, fila `maintenance`), `worker-billing` (reconciliação de pagamentos, fila `billing`) e `beat` sobem.
 
 Monitoramento da reconciliação financeira:
 - `GET /api/v1/health/ready` responde `status: "degraded"` (HTTP 200) com códigos em `billing.problems` quando o Redis, a fila `billing`, o `worker-billing` ou o `beat` param, quando a reconciliação não tem rodada bem-sucedida há mais de 2 h ou quando a última rodada falhou/travou. Só o banco indisponível gera 503.
 - Detalhes (execuções, duração, registros, erros, motivos) em Admin → Financeiro, seção "Monitoramento financeiro".
 - `worker-billing` é saudável só quando responde a `celery inspect ping`; `beat`, quando o heartbeat no Redis tem menos de 2 min. O Docker reinicia containers que saem (`restart: unless-stopped`), mas não reinicia um container apenas "unhealthy": configure um alerta no `/health/ready` ou um reiniciador externo.
 - `stop_grace_period: 12m` no `worker-billing`: o `docker compose stop` espera a rodada em andamento terminar.
+- `worker` (renders): `stop_grace_period` de 30 min (`WORKER_STOP_GRACE`) e limites `WORKER_CPUS`/`WORKER_MEMORY`. Um render interrompido além desse prazo é detectado pelo heartbeat e reembolsado; a pasta de trabalho é limpa pela rotina `maintenance.cleanup_storage`.
+- Filas: tarefas periódicas expiram se não começarem a tempo (não se acumulam) e nunca esperam atrás de renders. O `visibility_timeout` do Redis (7 h) é maior que o limite rígido dos jobs (6 h).
 
 Para atualizar a versão, rode `git pull` e depois `docker compose up -d --build`. As migrations rodam automaticamente.
 
@@ -74,7 +76,8 @@ api.seudominio.com.br {
 
 ## 5. Escala
 - API: ajuste `WEB_CONCURRENCY` (workers do uvicorn) ou rode réplicas do serviço `api`. O realtime usa Redis pub/sub entre réplicas.
-- Worker: ajuste `--concurrency` ou rode réplicas de `worker`. Os renders usam FFmpeg e consomem CPU.
+- Worker: ajuste `WORKER_CONCURRENCY` ou rode réplicas de `worker`. Os renders usam FFmpeg e consomem CPU.
+- Armazenamento: `STORAGE_PROVIDER=local` só com volume compartilhado entre API e workers (`STORAGE_LOCAL_SHARED=true`, como no compose). Em hospedagem gerenciada (Render/Railway) use `STORAGE_PROVIDER=r2`: a API recusa subir em produção com disco local não compartilhado. Arquivos de projetos excluídos são apagados após `PROJECT_FILE_RETENTION_DAYS` (7), exceto os publicados na comunidade/YouTube.
 - Beat: **somente 1 instância**.
 
 ## 6. Monitoramento
@@ -172,6 +175,7 @@ Workers (exigem Redis em `REDIS_URL`). Em desenvolvimento, `CELERY_TASK_ALWAYS_E
 
 ```bash
 celery -A app.workers.celery_app worker -Q default --loglevel INFO
+celery -A app.workers.celery_app worker -Q maintenance --concurrency 2 --loglevel INFO  # rotinas e publicações agendadas
 celery -A app.workers.celery_app worker -Q billing --concurrency 1 --loglevel INFO   # reconciliação de pagamentos
 celery -A app.workers.celery_app beat --loglevel INFO      # agendamentos, publicações, analytics e lotes
 ```

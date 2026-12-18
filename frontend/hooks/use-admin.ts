@@ -200,6 +200,9 @@ export interface ModelCost {
   tts_minute_cents: number;
   render_minute_cents: number;
   fixed_cents: number;
+  /** LLM: centavos por milhão de tokens de entrada/saída (tabela do fornecedor). */
+  input_mtok_cents: number;
+  output_mtok_cents: number;
   retry_factor: number;
   active: boolean;
 }

@@ -1,15 +1,112 @@
 """Tarefas periódicas de manutenção (Celery beat). Idempotentes: podem rodar em paralelo ou ser repetidas."""
 import logging
+import shutil
+import time
+import uuid
 from datetime import timedelta
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
+from app.core.config import get_settings
 from app.core.db import SessionLocal
-from app.models import ChatMessageAttachment, Subscription, utcnow
+from app.models import (
+    ChatMessageAttachment,
+    CommunityPost,
+    GenerationJob,
+    Subscription,
+    VideoAsset,
+    VideoCharacter,
+    VideoProject,
+    YoutubePublication,
+    utcnow,
+)
 from app.providers import registry
 
 log = logging.getLogger("maintenance")
 ORPHAN_ATTACHMENT_HOURS = 24
+# Pasta de trabalho sem job ativo e sem uso há mais que isso é resto de um job interrompido (SIGKILL/limite rígido)
+WORK_DIR_STALE_SECONDS = 2 * 3600
+
+
+def _job_id_from_dir(name: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(name.removeprefix("yt-"))
+    except ValueError:
+        return None
+
+
+def cleanup_work_dirs(stale_seconds: int = WORK_DIR_STALE_SECONDS) -> int:
+    """Apaga pastas de trabalho de jobs que não estão mais em andamento (o `finally` não roda num SIGKILL)."""
+    root = Path(get_settings().WORK_DIR)
+    if not root.is_dir():
+        return 0
+    cutoff = time.time() - stale_seconds
+    candidates = {}
+    for d in root.iterdir():
+        job_id = _job_id_from_dir(d.name) if d.is_dir() else None
+        if job_id and d.stat().st_mtime < cutoff:
+            candidates[job_id] = d
+    if not candidates:
+        return 0
+    with SessionLocal() as db:
+        active = set(db.scalars(select(GenerationJob.id).where(GenerationJob.id.in_(candidates),
+                                                               GenerationJob.status.in_(("queued", "running")))))
+    removed = 0
+    for job_id, d in candidates.items():
+        if job_id in active:
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        removed += not d.exists()
+    if removed:
+        log.info("Pastas de trabalho órfãs removidas: %s", removed)
+    return removed
+
+
+def purge_deleted_projects(batch: int = 200) -> int:
+    """Apaga do armazenamento os arquivos de projetos excluídos há mais de PROJECT_FILE_RETENTION_DAYS.
+    Preserva arquivos ainda em uso: publicação na comunidade, publicação no YouTube, referência de personagem
+    e a mesma chave usada por outro projeto (ex.: cortes criados a partir de um render)."""
+    cutoff = utcnow() - timedelta(days=get_settings().PROJECT_FILE_RETENTION_DAYS)
+    storage = registry.get_storage()
+    removed = 0
+    with SessionLocal() as db:
+        assets = list(db.scalars(
+            select(VideoAsset).join(VideoProject, VideoProject.id == VideoAsset.project_id)
+            .where(VideoProject.deleted_at.is_not(None), VideoProject.deleted_at < cutoff).limit(batch)))
+        if not assets:
+            return 0
+        ids = [a.id for a in assets]
+        in_use = set(db.scalars(select(CommunityPost.asset_id).where(CommunityPost.asset_id.in_(ids))))
+        in_use |= set(db.scalars(select(CommunityPost.thumbnail_asset_id).where(CommunityPost.thumbnail_asset_id.in_(ids))))
+        in_use |= set(db.scalars(select(YoutubePublication.video_asset_id).where(YoutubePublication.video_asset_id.in_(ids))))
+        in_use |= set(db.scalars(select(YoutubePublication.thumbnail_asset_id).where(YoutubePublication.thumbnail_asset_id.in_(ids))))
+        in_use |= set(db.scalars(select(VideoCharacter.reference_asset_id).where(VideoCharacter.reference_asset_id.in_(ids))))
+        keys = {a.storage_key for a in assets}
+        shared = set(db.scalars(
+            select(VideoAsset.storage_key).outerjoin(VideoProject, VideoProject.id == VideoAsset.project_id)
+            .where(VideoAsset.storage_key.in_(keys), VideoAsset.id.not_in(ids),
+                   or_(VideoAsset.project_id.is_(None), VideoProject.deleted_at.is_(None),
+                       VideoProject.deleted_at >= cutoff))))
+        for a in assets:
+            if a.id in in_use:
+                continue
+            if a.storage_key not in shared:
+                try:
+                    storage.delete(a.storage_key)
+                except Exception:
+                    log.exception("Falha ao apagar arquivo %s; nova tentativa no próximo ciclo", a.id)
+                    continue
+            db.delete(a)
+            removed += 1
+        db.commit()
+    if removed:
+        log.info("Arquivos de projetos excluídos removidos: %s", removed)
+    return removed
+
+
+def cleanup_storage() -> dict:
+    return {"work_dirs": cleanup_work_dirs(), "deleted_projects": purge_deleted_projects()}
 
 
 def cleanup_orphan_attachments(max_age_hours: int = ORPHAN_ATTACHMENT_HOURS, batch: int = 500) -> int:

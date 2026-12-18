@@ -301,6 +301,8 @@ const MODEL_NUM: { key: keyof ModelCost; label: string }[] = [
   { key: "tts_minute_cents", label: "Narração (¢/min)" },
   { key: "render_minute_cents", label: "Renderização (¢/min)" },
   { key: "fixed_cents", label: "Fixo por geração (¢)" },
+  { key: "input_mtok_cents", label: "LLM entrada (¢/1M tokens)" },
+  { key: "output_mtok_cents", label: "LLM saída (¢/1M tokens)" },
   { key: "retry_factor", label: "Fator de tentativas (≥1)" },
 ];
 
@@ -366,7 +368,7 @@ function ModelCostsCard({
             size="sm"
             onClick={() =>
               setModels([...models, { id: "", provider: "", model: "", label: "", image_cents: 0, animation_second_cents: 0, tts_minute_cents: 0,
-                render_minute_cents: 0, fixed_cents: 0, retry_factor: 1, active: true }])
+                render_minute_cents: 0, fixed_cents: 0, input_mtok_cents: 0, output_mtok_cents: 0, retry_factor: 1, active: true }])
             }
           >
             <Plus /> Adicionar modelo

@@ -1,6 +1,7 @@
 """Ciclo de vida dos jobs de geração: criação idempotente + reserva, execução,
 captura em sucesso e reembolso automático em falha técnica."""
 import logging
+import math
 import traceback
 import uuid
 from collections.abc import Callable
@@ -224,6 +225,27 @@ def discard_outputs(db: Session, job: GenerationJob) -> int:
     return len(assets)
 
 
+def add_cost(job: GenerationJob, result) -> None:
+    """Soma ao job o custo real do provedor: valor informado pelo provedor (cost_cents) + tokens do LLM
+    precificados pela tabela do administrador (MODEL_COSTS). Arredonda para cima: margem nunca superestimada."""
+    from app.services import cost_engine
+
+    cost = float(getattr(result, "cost_cents", 0) or 0) + cost_engine.llm_cost_cents((result.data or {}).get("usage"))
+    if cost > 0:
+        job.provider_cost_cents = (job.provider_cost_cents or 0) + math.ceil(cost)
+
+
+def _reload_keeping_cost(db: Session, job: GenerationJob, jid) -> GenerationJob:
+    """Desfaz a transação do job que falhou sem perder o custo já gasto com provedores (o reembolso ao usuário
+    não devolve o que foi pago ao fornecedor: o relatório de margem precisa enxergar essa perda)."""
+    spent = job.provider_cost_cents or 0
+    db.rollback()
+    job = db.get(GenerationJob, jid)
+    if spent > (job.provider_cost_cents or 0):
+        job.provider_cost_cents = spent
+    return job
+
+
 def transition(db: Session, job: GenerationJob, frm: tuple[str, ...], to: str) -> bool:
     """Máquina de estados: muda o status SÓ se o atual (no banco) estiver em `frm`, de forma atômica.
     Duas partes concorrentes (worker x reaper) nunca concluem o mesmo job: a segunda recebe False."""
@@ -386,8 +408,7 @@ def run_job(job_id: str) -> None:
             if not transition(db, job, ("running",), "succeeded"):
                 # E4: o job foi encerrado enquanto rodava (tempo máximo / worker dado como perdido) e já foi
                 # reembolsado: o resultado que chegou depois é descartado, nunca entregue sem cobrança.
-                db.rollback()
-                job = db.get(GenerationJob, jid)
+                job = _reload_keeping_cost(db, job, jid)
                 try:
                     with db.begin_nested():
                         discard_outputs(db, job)
@@ -414,41 +435,35 @@ def run_job(job_id: str) -> None:
             credit_alerts.safe_check(db, job.user_id)  # consumo confirmado: avalia alerta de saldo baixo
             db.commit()
         except ProviderNotConfigured as e:  # provedor indisponível não é erro do usuário: reembolso integral
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, job.stage, e.message, level="error")
             fail_job(db, job, code=e.code, message=e.message, technical=True)
             db.commit()
         except UserInputError as e:  # causada pela entrada do usuário: sem reembolso
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, job.stage, e.message, level="error")
             fail_job(db, job, code=e.code, message=e.message, technical=False)
             db.commit()
         except DomainError as e:
             # E5: no meio do job, conflito/registro ausente/serviço externo fora (Conflict, NotFound, saldo...) não é
             # culpa do usuário — a entrada já foi validada ao criar o job: falha técnica com reembolso integral.
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, job.stage, e.message, level="error")
             fail_job(db, job, code=e.code, message=e.message, technical=True)
             db.commit()
         except TechnicalError as e:
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, e.stage or job.stage, e.message, level="error", provider=e.provider)
             fail_job(db, job, code=e.code, message=e.message, technical=True)
             db.commit()
         except SoftTimeLimitExceeded:  # tempo máximo do job: falha técnica com reembolso
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, job.stage, "Job excedeu o tempo máximo", level="error")
             fail_job(db, job, code="timeout", message="Tempo máximo de processamento excedido", technical=True)
             db.commit()
         except Exception as e:  # erro inesperado do sistema = falha técnica
             log.exception("job %s falhou", job_id)
-            db.rollback()
-            job = db.get(GenerationJob, jid)
+            job = _reload_keeping_cost(db, job, jid)
             add_log(job, job.stage, f"Erro interno: {type(e).__name__}", level="error", trace=traceback.format_exc()[-1500:])
             fail_job(db, job, code="internal_error", message="Erro interno no processamento", technical=True)
             db.commit()

@@ -120,7 +120,8 @@ def _drawtext_inline(text: str, pos: str, size: int) -> str:
 
 def render_story(scenes: list[dict], out: str, aspect: str, work_dir: str, watermark: str | None = None,
                  burn_captions: bool = True) -> None:
-    """scenes: [{image, duration, caption, audio|None}] → MP4 com zoom suave, legendas e concat."""
+    """scenes: [{image, video|None, duration, caption, audio|None}] → MP4 (animação do provedor ou zoom suave na imagem),
+    legendas e concat."""
     tw, th = SIZES[aspect]
     fps = 25
     font = _font()
@@ -128,10 +129,15 @@ def render_story(scenes: list[dict], out: str, aspect: str, work_dir: str, water
     segs = []
     for i, sc in enumerate(scenes):
         frames = max(1, int(sc["duration"] * fps))
-        vf = (
-            f"scale={tw * 2}:{th * 2}:force_original_aspect_ratio=increase,crop={tw * 2}:{th * 2},"
-            f"zoompan=z='min(zoom+0.0007,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={tw}x{th}:fps={fps}"
-        )
+        if sc.get("video"):
+            vf = f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps}"
+            visual = ["-stream_loop", "-1", "-i", sc["video"]]
+        else:
+            vf = (
+                f"scale={tw * 2}:{th * 2}:force_original_aspect_ratio=increase,crop={tw * 2}:{th * 2},"
+                f"zoompan=z='min(zoom+0.0007,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={tw}x{th}:fps={fps}"
+            )
+            visual = ["-i", sc["image"]]
         if burn_captions and sc.get("caption"):
             tf = os.path.join(work_dir, f"cap_{i}.txt")
             Path(tf).write_text("\n".join(textwrap.wrap(sc["caption"], 30)[:5]), encoding="utf-8")
@@ -144,7 +150,8 @@ def render_story(scenes: list[dict], out: str, aspect: str, work_dir: str, water
         seg = os.path.join(work_dir, f"seg_{i:03d}.mp4")
         audio = ["-i", sc["audio"]] if sc.get("audio") else ["-f", "lavfi", "-t", f"{sc['duration']:.3f}", "-i", "anullsrc=r=44100:cl=stereo"]
         _run([
-            get_settings().FFMPEG_BIN, "-y", "-i", sc["image"], *audio, "-vf", vf,
+            # -map explícito: a narração (entrada 1) vale mesmo se o MP4 da animação trouxer áudio próprio
+            get_settings().FFMPEG_BIN, "-y", *visual, *audio, "-vf", vf, "-map", "0:v:0", "-map", "1:a:0",
             "-t", f"{sc['duration']:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
             "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", seg,
         ])

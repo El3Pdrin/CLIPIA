@@ -18,7 +18,7 @@ from app.models import GenerationJob, User, VideoAsset, VideoCharacter, VideoEdi
 from app.providers import registry
 from app.schemas import StoryScript
 from app.services import cost_engine, pricing
-from app.services.jobs import add_log, assert_project_idle, create_job, set_stage
+from app.services.jobs import add_cost, add_log, assert_project_idle, create_job, set_stage
 
 
 def _work_dir(job_id) -> str:
@@ -150,6 +150,7 @@ def handle_script(db: Session, job: GenerationJob) -> None:
         characters=[{"name": c.name, "description": c.description, "visual_traits": c.visual_traits} for c in chars],
     )
     add_log(job, "script", "Roteiro recebido", provider=r.provider, mode="mock" if r.is_mock else "live", usage=r.data.get("usage"))
+    add_cost(job, r)
     raw = r.data["script"]
     for i, sc in enumerate(raw.get("scenes", [])):
         sc["index"] = i
@@ -342,18 +343,35 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
                 sc.audio_asset_id = aa.id
             meta.update(tts_key=tts_key, tts_silent=silent)
             tts_info = f"TTS={t.provider}" + (" (mock)" if t.is_mock else "")
+        # Animação: o MP4 gerado pelo provedor é guardado (scene_video) e usado no render; sem arquivo (mock),
+        # o render aplica zoom suave na imagem. Animação já paga é reaproveitada enquanto imagem/duração não mudam.
         anim_key = _key(str(sc.image_asset_id), sc.duration_seconds, aspect)
+        anim_path = os.path.join(work, f"anim_{sc.index}.mp4")
+        video = None
         if meta.get("anim_key") == anim_key:
+            if sc.output_asset_id and (va := db.get(VideoAsset, sc.output_asset_id)):
+                storage.get_file(va.storage_key, anim_path)
+                video = anim_path
             anim_info = "reaproveitada"
         else:
-            a = anim.animate(image_path=img_path, duration_seconds=sc.duration_seconds or 5, aspect=aspect,
-                             out_path=os.path.join(work, f"anim_{sc.index}.mp4"))
+            a = anim.animate(image_path=img_path, duration_seconds=sc.duration_seconds or 5, aspect=aspect, out_path=anim_path)
+            job.provider_cost_cents += a.cost_cents
+            sc.output_asset_id = None
+            if os.path.isfile(anim_path) and os.path.getsize(anim_path) > 0:
+                key = f"users/{job.user_id}/projects/{project.id}/animations/{sc.id}-{job.id}.mp4"
+                storage.put_file(anim_path, key, "video/mp4")
+                va = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="scene_video", storage_key=key,
+                                content_type="video/mp4", size_bytes=os.path.getsize(anim_path), is_mock=a.is_mock)
+                db.add(va)
+                db.flush()
+                sc.output_asset_id = va.id
+                video = anim_path
             meta["anim_key"] = anim_key
             anim_info = f"animação={a.provider}" + (" (mock)" if a.is_mock else "")
         sc.meta = meta
         add_log(job, "voice", f"Cena {sc.index + 1}: narração {tts_info}, {anim_info}")
-        items.append({"image": img_path, "duration": float(sc.duration_seconds or 5), "caption": sc.caption or sc.narration,
-                      "audio": None if silent else audio_path})
+        items.append({"image": img_path, "video": video, "duration": float(sc.duration_seconds or 5),
+                      "caption": sc.caption or sc.narration, "audio": None if silent else audio_path})
     set_stage(db, job, "render", 80, "Renderizando vídeo final")
     if ffmpeg.available():
         out = os.path.join(work, "final.mp4")

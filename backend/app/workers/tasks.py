@@ -13,6 +13,11 @@ def reap_task() -> int:
     return jobs.reap_stale_jobs()
 
 
+@celery_app.task(name="maintenance.cleanup_storage")
+def cleanup_storage_task() -> dict:
+    return maintenance.cleanup_storage()
+
+
 @celery_app.task(name="chat.cleanup_attachments")
 def cleanup_attachments_task() -> int:
     return maintenance.cleanup_orphan_attachments()

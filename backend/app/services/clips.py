@@ -8,16 +8,16 @@ import uuid
 from pathlib import Path
 
 from fastapi import UploadFile
-from sqlalchemy import delete, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import Conflict, NotFound, ProviderNotConfigured, TechnicalError, UserInputError
 from app.media import ffmpeg
-from app.models import GenerationJob, User, VideoAsset, VideoEdit, VideoProject, VideoScene
+from app.models import CommunityPost, GenerationJob, User, VideoAsset, VideoEdit, VideoProject, VideoScene, YoutubePublication
 from app.providers import registry
 from app.services import pricing
-from app.services.jobs import add_log, assert_project_idle, create_job, set_stage
+from app.services.jobs import add_cost, add_log, assert_project_idle, create_job, set_stage
 
 ALLOWED = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska"}
 
@@ -198,6 +198,15 @@ def _clip_segments(transcript: list[dict], start: float, end: float) -> list[dic
     return out
 
 
+def _custom_caption(db: Session, scene: VideoScene) -> bool:
+    """Legenda editada pelo usuário NESTE corte (não vale para os demais cortes do projeto)."""
+    if (scene.meta or {}).get("caption_custom"):
+        return True
+    # edições anteriores à marcação por corte: o histórico de edições diz se a legenda deste corte foi alterada
+    edits = db.scalars(select(VideoEdit.payload).where(VideoEdit.scene_id == scene.id, VideoEdit.edit_type == "clip_edit"))
+    return any("caption" in (p or {}) for p in edits)
+
+
 def _render_one(db: Session, job: GenerationJob, project: VideoProject, scene: VideoScene, src_path: str | None,
                 transcript: list[dict], opts: dict, work: str) -> None:
     storage = registry.get_storage()
@@ -207,7 +216,7 @@ def _render_one(db: Session, job: GenerationJob, project: VideoProject, scene: V
         srt = None
         if opts.get("captions", True):
             segs = _clip_segments(transcript, scene.start_seconds, scene.end_seconds)
-            if scene.caption and scene.caption.strip() and "caption_custom" in (project.settings or {}).get("custom", []):
+            if scene.caption and scene.caption.strip() and _custom_caption(db, scene):
                 segs = [{"start": 0, "end": scene.end_seconds - scene.start_seconds, "text": scene.caption}]
             if segs:
                 srt = os.path.join(work, f"clip_{scene.index}.srt")
@@ -290,12 +299,13 @@ def handle_process(db: Session, job: GenerationJob) -> None:
                                max_seconds=opts["max_seconds"], language=opts.get("language", "pt-BR"))
         add_log(job, "detect", f"{len(m.data['moments'])} momentos", provider=m.provider, mode="mock" if m.is_mock else "live",
                 usage=m.data.get("usage"))
+        add_cost(job, m)
         dur = src.duration_seconds or 60
         moments = []
         for mo in sorted(m.data["moments"], key=lambda x: -x.get("score", 0))[: opts["clip_count"]]:
             start = max(0.0, float(mo["start"]))
             end = min(dur, float(mo["end"]))
-            if end - start < 3:
+            if end - start < max(3, opts["min_seconds"]):
                 continue
             if end - start > opts["max_seconds"]:
                 end = start + opts["max_seconds"]
@@ -303,11 +313,15 @@ def handle_process(db: Session, job: GenerationJob) -> None:
         if not moments:
             raise TechnicalError("Nenhum momento válido detectado", code="no_moments", stage="detect")
 
-        db.execute(delete(VideoScene).where(VideoScene.project_id == project.id, VideoScene.kind == "clip"))
+        # Os cortes anteriores (já pagos) só saem depois que os novos ficarem prontos: se o reprocessamento falhar,
+        # o usuário continua com eles. Os novos usam índices acima dos atuais até a troca.
+        old_ids = list(db.scalars(select(VideoScene.id).where(VideoScene.project_id == project.id, VideoScene.kind == "clip")))
+        base = (db.scalar(select(func.max(VideoScene.index)).where(VideoScene.project_id == project.id,
+                                                                   VideoScene.kind == "clip")) or 0) + 1 if old_ids else 0
         scenes = []
         for i, mo in enumerate(sorted(moments, key=lambda x: x["start"])):
             text = " ".join(s["text"] for s in _clip_segments(transcript, mo["start"], mo["end"]))
-            sc = VideoScene(project_id=project.id, kind="clip", index=i, title=mo["title"][:200], caption=text[:5000],
+            sc = VideoScene(project_id=project.id, kind="clip", index=base + i, title=mo["title"][:200], caption=text[:5000],
                             start_seconds=mo["start"], end_seconds=mo["end"], duration_seconds=mo["end"] - mo["start"],
                             score=float(mo.get("score", 0)), reframe_x=0.5, status="rendering")
             db.add(sc)
@@ -317,6 +331,11 @@ def handle_process(db: Session, job: GenerationJob) -> None:
         for i, sc in enumerate(scenes):
             set_stage(db, job, "render", 45 + int(50 * i / len(scenes)), f"Renderizando corte {i + 1}/{len(scenes)}")
             _render_one(db, job, project, sc, src_path, transcript, opts, work)
+        if old_ids:
+            _retire_clips(db, old_ids)
+            for i, sc in enumerate(scenes):
+                sc.index = i
+            db.flush()
         project.status = "ready"
         final_items = _breakdown(src, opts, [sc.duration_seconds or 0 for sc in scenes])
         # valor final pelos cortes realmente gerados; jobs.capture limita ao reservado e devolve a diferença
@@ -324,6 +343,46 @@ def handle_process(db: Session, job: GenerationJob) -> None:
         db.flush()
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _retire_clips(db: Session, scene_ids: list) -> None:
+    """Remove os cortes substituídos. Arquivos publicados (comunidade/YouTube) ou compartilhados são preservados;
+    os demais só são apagados do armazenamento depois do commit (um rollback não deixa registro sem arquivo)."""
+    assets = list(db.scalars(select(VideoAsset).where(VideoAsset.scene_id.in_(scene_ids),
+                                                      VideoAsset.kind.in_(("clip", "manifest")))))
+    ids = [a.id for a in assets]
+    keep = set()
+    if ids:
+        keep |= set(db.scalars(select(CommunityPost.asset_id).where(CommunityPost.asset_id.in_(ids))))
+        keep |= set(db.scalars(select(YoutubePublication.video_asset_id).where(YoutubePublication.video_asset_id.in_(ids))))
+    for a in assets:
+        if a.id in keep:
+            continue
+        shared = db.scalar(select(VideoAsset.id).where(VideoAsset.storage_key == a.storage_key, VideoAsset.id != a.id).limit(1))
+        if shared is None:
+            db.info.setdefault("delete_after_commit", []).append(a.storage_key)
+        db.delete(a)
+    for sc in db.scalars(select(VideoScene).where(VideoScene.id.in_(scene_ids))):
+        db.delete(sc)
+    db.flush()
+
+
+@event.listens_for(Session, "after_commit")
+def _delete_files_after_commit(session: Session) -> None:
+    keys = session.info.pop("delete_after_commit", None)
+    if not keys:
+        return
+    storage = registry.get_storage()
+    for key in keys:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001 - arquivo órfão não é acessível; não desfaz o que já foi confirmado
+            pass
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_files_on_rollback(session: Session, previous_transaction) -> None:
+    session.info.pop("delete_after_commit", None)
 
 
 # ---------- Editor ----------
@@ -366,6 +425,7 @@ def apply_clip_edit(db: Session, user: User, sc: VideoScene, project: VideoProje
     for k, v in changes.items():
         setattr(sc, k, v)
     if "caption" in changes:
+        sc.meta = {**(sc.meta or {}), "caption_custom": True}
         custom = set((project.settings or {}).get("custom", []))
         custom.add("caption_custom")
         project.settings = {**project.settings, "custom": sorted(custom)}

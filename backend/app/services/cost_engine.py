@@ -26,8 +26,24 @@ def model_costs() -> list[dict]:
         m = dict(m)
         m.setdefault("active", True)
         m.setdefault("retry_factor", 1.0)
+        m.setdefault("input_mtok_cents", 0)
+        m.setdefault("output_mtok_cents", 0)
         out.append(m)
     return out
+
+
+def llm_cost_cents(usage: dict | None) -> float:
+    """Custo de uma chamada ao LLM pelos tokens usados e pela tabela do administrador (modelo ativo com o mesmo
+    nome). Sem preço cadastrado para o modelo: 0 (o relatório mostra a operação como pendente)."""
+    if not usage or not usage.get("model"):
+        return 0.0
+    name = str(usage["model"])
+    for m in model_costs():
+        if m.get("active") and (m.get("input_mtok_cents") or m.get("output_mtok_cents")) and (
+                m.get("model") == name or name.startswith(f"{m.get('model')}-")):
+            return (float(usage.get("input_tokens") or 0) * float(m.get("input_mtok_cents") or 0)
+                    + float(usage.get("output_tokens") or 0) * float(m.get("output_mtok_cents") or 0)) / 1_000_000
+    return 0.0
 
 
 def selected_story_model() -> dict | None:
