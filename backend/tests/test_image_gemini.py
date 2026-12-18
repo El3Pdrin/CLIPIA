@@ -91,7 +91,7 @@ def test_request_follows_documented_format_and_records_cost(keys, tmp_path):
     ref.write_bytes(_img("JPEG"))
     out = tmp_path / "out.png"
     r = _provider(fake).generate_image(prompt="Um farol na tempestade", aspect="16:9", out_path=str(out), label="Cena 1",
-                                       references=[str(ref)])
+                                       references=[("Nina", str(ref))])
     req = fake.requests[0]
     assert str(req.url) == "https://generativelanguage.googleapis.com/v1beta/interactions" and req.method == "POST"
     assert req.headers["x-goog-api-key"] == KEY and req.headers["Api-Revision"] == "2026-05-20"
@@ -100,8 +100,9 @@ def test_request_follows_documented_format_and_records_cost(keys, tmp_path):
     assert body["response_format"] == {"type": "image", "mime_type": "image/png", "aspect_ratio": "16:9",
                                        "image_size": "1K", "delivery": "inline"}
     assert body["input"][0] == {"type": "text", "text": "Um farol na tempestade"}
-    assert body["input"][1]["type"] == "image" and body["input"][1]["mime_type"] == "image/jpeg"
-    assert base64.b64decode(body["input"][1]["data"]) == ref.read_bytes()  # a referência chega ao provedor
+    assert body["input"][1] == {"type": "text", "text": 'Reference image of the character "Nina":'}
+    assert body["input"][2]["type"] == "image" and body["input"][2]["mime_type"] == "image/jpeg"
+    assert base64.b64decode(body["input"][2]["data"]) == ref.read_bytes()  # a referência chega ao provedor
     with Image.open(out) as im:
         assert im.format == "PNG" and im.size == (64, 36)
     assert r.is_mock is False and r.provider == "gemini-image" and r.data["references"] == 1
@@ -115,9 +116,9 @@ def test_at_most_four_character_references_and_missing_files_are_skipped(keys, t
     for i in range(6):
         p = tmp_path / f"r{i}.png"
         p.write_bytes(_img(color=(i * 30, 0, 0)))
-        refs.append(str(p))
+        refs.append((f"P{i}", str(p)))
     _provider(fake).generate_image(prompt="x", aspect="9:16", out_path=str(tmp_path / "o.png"), label="c",
-                                   references=[str(tmp_path / "nao-existe.png")] + refs)
+                                   references=[("Sumiu", str(tmp_path / "nao-existe.png"))] + refs)
     images = [p for p in fake.bodies()[0]["input"] if p["type"] == "image"]
     assert len(images) == 4 and base64.b64decode(images[0]["data"]) == (tmp_path / "r0.png").read_bytes()
 
@@ -193,7 +194,7 @@ def test_not_configured_and_invalid_options(monkeypatch, keys, tmp_path):
     bad = tmp_path / "ref.gif"
     bad.write_bytes(b"GIF89a")
     with pytest.raises(ProviderError) as e:
-        _provider(fake).generate_image(prompt="x", aspect="16:9", out_path=str(tmp_path / "o.png"), label="c", references=[str(bad)])
+        _provider(fake).generate_image(prompt="x", aspect="16:9", out_path=str(tmp_path / "o.png"), label="c", references=[("X", str(bad))])
     assert e.value.code == "image_reference" and not fake.requests
     monkeypatch.setattr(get_settings(), "GEMINI_API_KEY", None)
     assert not GeminiImage().configured()
@@ -351,7 +352,60 @@ def test_story_images_send_character_reference_and_record_cost(client, monkeypat
     assert g["status"] == "succeeded", g
     bodies = fake.bodies()
     ref = _ref_bytes(c["id"])
-    assert bodies and all(base64.b64decode(b["input"][1]["data"]) == ref for b in bodies)
+    assert bodies and all(b["input"][1]["text"] == 'Reference image of the character "Nina":' for b in bodies)
+    assert all(base64.b64decode(b["input"][2]["data"]) == ref for b in bodies)
     assert all(b["response_format"]["aspect_ratio"] == "9:16" for b in bodies)
     with SessionLocal() as db:
         assert db.get(GenerationJob, uuid.UUID(g["id"])).provider_cost_cents >= math.ceil(len(bodies) * _expected_cents())
+
+
+def test_scene_with_two_characters_labels_each_reference_in_scene_order(client, monkeypatch, keys):
+    fake = FakeGemini()
+    _use(monkeypatch, fake)
+    _, h = make_user(balance=2000)
+    nina = _character(client, h, "Nina", ref=_img(color=(200, 0, 0)))
+    leo = _character(client, h, "Leo", ref=_img(color=(0, 0, 200)))
+    sem = _character(client, h, "Sem Foto")
+    pid = _scripted(client, h, character_ids=[nina["id"], leo["id"], sem["id"]])
+    with SessionLocal() as db:
+        sc = db.query(VideoScene).filter(VideoScene.project_id == uuid.UUID(pid)).order_by(VideoScene.index).first()
+        sc.character_ids = [leo["id"], sem["id"], nina["id"]]
+        db.commit()
+    assert _job(client, f"{P}/{pid}/produce", h, "two")["status"] == "succeeded"
+    parts = fake.bodies()[0]["input"][1:]
+    assert len(parts) == 4  # personagem sem foto não entra
+    assert [p.get("text") for p in parts[0::2]] == ['Reference image of the character "Leo":',
+                                                   'Reference image of the character "Nina":']
+    assert base64.b64decode(parts[1]["data"]) == _ref_bytes(leo["id"])
+    assert base64.b64decode(parts[3]["data"]) == _ref_bytes(nina["id"])
+
+
+def test_failed_save_keeps_previous_reference_file_and_discards_the_new_one(client, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    _, h = make_user()
+    c = _character(client, h, ref=_img())
+    with SessionLocal() as db:
+        old = db.get(VideoAsset, db.get(VideoCharacter, uuid.UUID(c["id"])).reference_asset_id).storage_key
+    before = _ref_bytes(c["id"])
+    storage = registry.get_storage()
+    deleted, real_delete = [], storage.delete
+    monkeypatch.setattr(storage, "delete", lambda key: (deleted.append(key), real_delete(key)))
+    monkeypatch.setattr(Session, "commit", lambda self: (_ for _ in ()).throw(RuntimeError("banco indisponível")))
+    r = client.post(f"{API}/characters/{c['id']}/reference", files={"file": ("n.png", _img(color=(0, 90, 0)), "image/png")}, headers=h)
+    assert r.status_code == 500
+    monkeypatch.undo()
+    assert old not in deleted and len(deleted) == 1  # só o arquivo recém-enviado foi descartado
+    assert _ref_bytes(c["id"]) == before  # a referência anterior continua íntegra no banco e no armazenamento
+
+
+def test_storage_failure_after_saving_does_not_break_the_change(client, monkeypatch):
+    _, h = make_user()
+    c = _character(client, h, ref=_img())
+
+    def boom(key):
+        raise OSError("armazenamento indisponível")
+
+    monkeypatch.setattr(registry.get_storage(), "delete", boom)
+    r = client.delete(f"{API}/characters/{c['id']}/reference", headers=h)
+    assert r.status_code == 200 and r.json()["reference_url"] is None

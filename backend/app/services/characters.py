@@ -1,6 +1,7 @@
 """Imagem de referência dos personagens: enviada pelo usuário, guardada no armazenamento e repassada ao provedor
 de imagens em cada cena em que o personagem aparece (consistência visual entre as cenas)."""
 import io
+import logging
 import os
 import tempfile
 import uuid
@@ -17,6 +18,7 @@ from app.providers import registry
 MAX_REFERENCE_MB = 10
 MAX_SIDE = 1536  # suficiente para semelhança; mantém o envio ao provedor pequeno
 KIND = "character_ref"
+log = logging.getLogger(__name__)
 
 
 def reference_url(db: Session, c: VideoCharacter) -> str | None:
@@ -29,15 +31,38 @@ def serialize(db: Session, c: VideoCharacter) -> dict:
             "created_at": c.created_at, "reference_url": reference_url(db, c)}
 
 
-def _drop(db: Session, asset_id) -> None:
+def _drop(db: Session, asset_id) -> list[str]:
+    """Remove o registro na transação atual e devolve a chave do arquivo, apagado só depois do commit."""
     a = db.get(VideoAsset, asset_id) if asset_id else None
     if a is None:
-        return
-    registry.get_storage().delete(a.storage_key)
+        return []
     db.delete(a)
+    return [a.storage_key]
 
 
-def set_reference(db: Session, c: VideoCharacter, file: UploadFile) -> VideoAsset:
+def commit(db: Session, *, stale: list[str] = (), created: list[str] = ()) -> None:
+    """Grava a alteração e só então apaga os arquivos substituídos. Se a gravação falhar, a referência anterior
+    continua válida (arquivo intacto) e o arquivo recém-enviado é descartado."""
+    storage = registry.get_storage()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        for key in created:
+            try:
+                storage.delete(key)
+            except Exception:  # noqa: BLE001
+                log.exception("Falha ao descartar o arquivo enviado %s", key)
+        raise
+    for key in stale:
+        try:
+            storage.delete(key)
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao apagar a referência substituída %s", key)
+
+
+def set_reference(db: Session, c: VideoCharacter, file: UploadFile) -> tuple[VideoAsset, list[str]]:
+    """Grava o novo arquivo e troca a referência na transação. Devolve (novo asset, chaves a apagar após o commit)."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     data = io.BytesIO()
@@ -81,17 +106,17 @@ def set_reference(db: Session, c: VideoCharacter, file: UploadFile) -> VideoAsse
     db.add(a)
     db.flush()
     old, c.reference_asset_id = c.reference_asset_id, a.id
-    _drop(db, old)
-    return a
+    return a, _drop(db, old)
 
 
-def remove_reference(db: Session, c: VideoCharacter) -> None:
+def remove_reference(db: Session, c: VideoCharacter) -> list[str]:
     old, c.reference_asset_id = c.reference_asset_id, None
-    _drop(db, old)
+    return _drop(db, old)
 
 
-def reference_paths(db: Session, user_id, character_ids, work: str, limit: int = 4) -> list[str]:
-    """Baixa para a pasta do job as referências dos personagens da cena (do próprio usuário), na ordem da cena."""
+def reference_paths(db: Session, user_id, character_ids, work: str, limit: int = 4) -> list[tuple[str, str]]:
+    """Baixa para a pasta do job as referências dos personagens da cena (do próprio usuário), na ordem da cena.
+    Devolve (nome do personagem, caminho): o nome identifica cada imagem para o provedor."""
     ids = []
     for cid in character_ids or []:
         try:
@@ -111,7 +136,7 @@ def reference_paths(db: Session, user_id, character_ids, work: str, limit: int =
         path = os.path.join(work, f"charref_{a.id}{os.path.splitext(a.storage_key)[1] or '.jpg'}")
         if not os.path.exists(path):  # várias cenas com o mesmo personagem: baixa uma vez por job
             storage.get_file(a.storage_key, path)
-        out.append(path)
+        out.append((c.name, path))
         if len(out) >= limit:
             break
     return out

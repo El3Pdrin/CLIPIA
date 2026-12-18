@@ -147,6 +147,9 @@ export default function CharactersPage() {
           <Button asChild size="sm" variant="secondary"><Link href="/app/youtube/produzir?nova=1">Estúdio YouTube</Link></Button>
         </div>
       </div>
+      <p className="mb-6 text-xs text-fg-muted">
+        Imagens de referência: envie apenas imagens que você tem direito de usar. Para fotos de pessoas reais, tenha a autorização delas.
+      </p>
       {list.error && <ErrorAlert error={list.error} />}
       {list.isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

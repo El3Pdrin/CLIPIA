@@ -64,8 +64,8 @@ class TranscriptionProvider(Provider):
 class ImageProvider(Provider):
     @abstractmethod
     def generate_image(self, *, prompt: str, aspect: str, out_path: str, label: str,
-                       references: list[str] | None = None) -> ProviderResult:
-        """Escreve PNG em out_path. references = caminhos locais das imagens de referência dos personagens."""
+                       references: list[tuple[str, str]] | None = None) -> ProviderResult:
+        """Escreve PNG em out_path. references = [(nome do personagem, caminho local da imagem de referência)]."""
 
 
 class AnimationProvider(Provider):

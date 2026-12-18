@@ -140,10 +140,13 @@ class GeminiImage(ImageProvider):
             raise self._fail(f"Proporção de imagem não suportada: {aspect}", "image_aspect")
         if s.GEMINI_IMAGE_SIZE not in SIZES:
             raise self._fail(f"GEMINI_IMAGE_SIZE inválido: {s.GEMINI_IMAGE_SIZE}", "image_size")
-        refs = [p for p in (references or []) if p and os.path.isfile(p)][:MAX_REFERENCES]
+        refs = [(name, p) for name, p in (references or []) if p and os.path.isfile(p)][:MAX_REFERENCES]
+        parts = [{"type": "text", "text": prompt}]
+        for name, p in refs:  # o nome antes de cada imagem diz ao modelo a quem ela pertence (cenas com vários personagens)
+            parts += [{"type": "text", "text": f'Reference image of the character "{name}":'}, _reference(p)]
         payload = {
             "model": s.GEMINI_IMAGE_MODEL,
-            "input": [{"type": "text", "text": prompt}] + [_reference(p) for p in refs],
+            "input": parts,
             "response_format": {"type": "image", "mime_type": "image/png", "aspect_ratio": aspect,
                                 "image_size": s.GEMINI_IMAGE_SIZE, "delivery": "inline"},
             "store": False,

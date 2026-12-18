@@ -517,25 +517,24 @@ def update_character(cid: uuid.UUID, data: CharacterIn, user: User = Depends(cur
 def set_character_reference(cid: uuid.UUID, file: UploadFile = File(...), user: User = Depends(require_tool("characters")),
                             db: Session = Depends(get_db)):
     c = _char(db, user, cid)
-    characters.set_reference(db, c, file)
-    db.commit()
+    a, stale = characters.set_reference(db, c, file)
+    characters.commit(db, stale=stale, created=[a.storage_key])
     return characters.serialize(db, c)
 
 
 @router.delete("/characters/{cid}/reference", response_model=CharacterOut, tags=["characters"])
 def delete_character_reference(cid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _char(db, user, cid)
-    characters.remove_reference(db, c)
-    db.commit()
+    characters.commit(db, stale=characters.remove_reference(db, c))
     return characters.serialize(db, c)
 
 
 @router.delete("/characters/{cid}", status_code=204, tags=["characters"])
 def delete_character(cid: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _char(db, user, cid)
-    characters.remove_reference(db, c)
+    stale = characters.remove_reference(db, c)
     db.delete(c)
-    db.commit()
+    characters.commit(db, stale=stale)
     return Response(status_code=204)
 
 
