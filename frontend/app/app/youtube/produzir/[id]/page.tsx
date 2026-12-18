@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { VoiceSelect } from "@/components/youtube/voice-select";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchField } from "@/components/ui/switch";
@@ -239,7 +240,7 @@ function AudioTab({ p }: { p: Production }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Section title="Narração">
         <div className="space-y-4">
-          <div className="space-y-1.5"><Label>Voz</Label><Input value={voice} maxLength={80} onChange={(e) => setVoice(e.target.value)} placeholder="Ex.: feminina, calma" /></div>
+          <div className="space-y-1.5"><Label>Voz</Label><VoiceSelect value={voice} language={lang} onChange={setVoice} emptyLabel="Padrão do idioma" placeholder="Ex.: feminina, calma" /></div>
           <div className="space-y-1.5"><Label>Idioma</Label>
             <NativeSelect value={lang} onChange={(e) => setLang(e.target.value)}>
               <option value="pt-BR">Português (Brasil)</option><option value="pt-PT">Português (Portugal)</option><option value="en-US">Inglês (EUA)</option><option value="es">Espanhol</option>

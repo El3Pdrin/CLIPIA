@@ -78,6 +78,16 @@ def estimate_new(duration_seconds: int = Query(480, ge=30, le=1800), user: User 
     return _quote(db, user, cost, items)
 
 
+@router.get("/voices")
+def voices(language: str = Query("pt-BR", max_length=10), user: User = Depends(current_user)):
+    """Vozes do provedor de narração para o idioma; lista vazia = voz descrita em texto livre."""
+    from app.providers import registry
+
+    tts = registry.get_tts()
+    return {"provider": tts.name, "language": language, "supported": tts.supports_language(language),
+            "voices": tts.voices(language)}
+
+
 @router.post("", status_code=201)
 def create_production(body: prod.ProductionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = prod.create(db, user, body)

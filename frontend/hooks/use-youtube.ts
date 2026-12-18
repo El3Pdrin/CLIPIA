@@ -23,6 +23,7 @@ import type {
   StylesResponse,
   Production,
   ProductionSummary,
+  VoiceCatalog,
 } from "@/lib/types";
 
 export function useYoutubeOverview() {
@@ -30,6 +31,14 @@ export function useYoutubeOverview() {
     queryKey: ["youtube", "overview"],
     queryFn: () => api<YoutubeOverview>("/youtube/overview"),
     refetchOnMount: "always",
+  });
+}
+
+export function useVoices(language: string) {
+  return useQuery({
+    queryKey: ["youtube", "voices", language],
+    queryFn: () => api<VoiceCatalog>(`/youtube/productions/voices?language=${encodeURIComponent(language || "pt-BR")}`),
+    staleTime: 10 * 60_000,
   });
 }
 

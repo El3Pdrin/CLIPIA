@@ -181,11 +181,12 @@ def update_script(db: Session, user: User, project: VideoProject, script: StoryS
 
 
 # ---------- Geração ----------
-def _ensure_generation_providers() -> bool:
+def _ensure_generation_providers(project: VideoProject) -> bool:
     img, anim, tts = registry.get_image(), registry.get_animation(), registry.get_tts()
     for p in (img, anim, tts):
         if not p.configured():
             raise ProviderNotConfigured(f"{getattr(p, 'label', p.name)} aguardando configuração")
+    registry.assert_tts_language((project.settings or {}).get("language", "pt-BR"))
     if not ffmpeg.available() and get_settings().AI_PROVIDER_MODE != "mock":
         raise ProviderNotConfigured("Render (FFmpeg) aguardando configuração no servidor")
     return img.is_mock or anim.is_mock or tts.is_mock
@@ -221,7 +222,7 @@ def start_generate(db: Session, user: User, project: VideoProject, idem_key: str
     _check_scenes(project, scenes)
     assert_project_idle(db, user, project, idem_key)
     registry.assert_enabled(db, "image", "animation", "tts", "storage")
-    is_mock = _ensure_generation_providers()
+    is_mock = _ensure_generation_providers(project)
     est = estimate(project, len(story_scenes(db, project)))
     cost = est["credits"]
     return create_job(db, user=user, project=project, type_="story_generate", cost=cost,
@@ -249,7 +250,7 @@ def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, s
     assert_project_idle(db, user, project, idem_key)  # antes de aplicar a edição nas cenas
     cost, reprocess, _ = plan_edit(db, project, edit_type, scene_id)
     registry.assert_enabled(db, "image", "animation", "tts", "storage")
-    is_mock = _ensure_generation_providers()
+    is_mock = _ensure_generation_providers(project)
     scene = None
     if scene_id:
         scene = db.get(VideoScene, scene_id)
@@ -331,6 +332,7 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
         else:
             t = tts.synthesize(text=sc.narration or "", voice=project.settings.get("voice"), language=project.settings.get("language", "pt-BR"),
                                out_path=audio_path, duration_hint=sc.duration_seconds or 5)
+            add_cost(job, t)
             silent = bool(t.data.get("silent"))
             sc.audio_asset_id = None
             if not silent:

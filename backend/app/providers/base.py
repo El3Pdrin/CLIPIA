@@ -78,6 +78,13 @@ class TTSProvider(Provider):
     def synthesize(self, *, text: str, voice: str | None, language: str, out_path: str, duration_hint: float) -> ProviderResult:
         """Escreve áudio em out_path ou data={"silent": True} no mock."""
 
+    def supports_language(self, language: str | None) -> bool:
+        return True
+
+    def voices(self, language: str | None) -> list[dict]:
+        """Catálogo [{id, name, gender}] do idioma; vazio = provedor sem catálogo (voz descrita em texto livre)."""
+        return []
+
 
 class StorageProvider(Provider):
     @abstractmethod

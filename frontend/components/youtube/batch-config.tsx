@@ -1,6 +1,6 @@
 "use client";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { VoiceSelect } from "@/components/youtube/voice-select";
 import { NativeSelect } from "@/components/ui/select";
 import { useStyles, useTemplates, useYoutubeChannels } from "@/hooks/use-youtube";
 import type { BatchConfig, BatchStatus } from "@/lib/types";
@@ -57,7 +57,7 @@ export function BatchConfigFields({ value, onChange, channelId, onChannel }: {
           <option value="">Do molde</option><option value="16:9">16:9 (horizontal)</option><option value="9:16">9:16 (vertical)</option><option value="1:1">1:1</option>
         </NativeSelect></div>
       <div className="space-y-1.5 sm:col-span-2"><Label>Voz</Label>
-        <Input value={value.voice} maxLength={80} placeholder="Ex.: masculina, entusiasmada (vazio = do molde)" onChange={(e) => set({ voice: e.target.value })} /></div>
+        <VoiceSelect value={value.voice} language={value.language} onChange={(v) => set({ voice: v })} emptyLabel="Do molde" placeholder="Ex.: masculina, entusiasmada (vazio = do molde)" /></div>
       <div className="space-y-1.5"><Label>Velocidade da voz: {value.speech_rate.toFixed(2)}x</Label>
         <input type="range" min={0.5} max={2} step={0.05} value={value.speech_rate} onChange={(e) => set({ speech_rate: Number(e.target.value) })} className="w-full accent-[var(--color-brand)]" /></div>
     </div>

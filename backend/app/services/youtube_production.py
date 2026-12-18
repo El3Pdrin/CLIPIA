@@ -687,15 +687,23 @@ def voice_preview(db: Session, user: User, project: VideoProject) -> dict:
     if not tts.configured():
         raise ProviderNotConfigured("Provedor de voz (TTS) aguardando configuração")
     brief = project.settings["brief"]
+    registry.assert_tts_language(brief.get("language", "pt-BR"))
     sample = "Olá! Esta é uma prévia da voz escolhida para a sua produção." if brief.get("language", "pt-BR").startswith("pt") \
         else "Hello! This is a preview of the voice selected for your production."
+    # prévia gratuita: a mesma voz/idioma reaproveita o áudio já gerado (não chama o provedor de novo)
+    voice_key = hashlib.sha256(f"{tts.name}|{brief.get('voice') or ''}|{brief.get('language', 'pt-BR')}|{sample}".encode()).hexdigest()[:24]
+    for prev in db.scalars(select(VideoAsset).where(VideoAsset.project_id == project.id, VideoAsset.kind == "audio",
+                                                    VideoAsset.is_mock.is_(tts.is_mock))):
+        if (prev.meta or {}).get("role") == "preview" and prev.meta.get("voice_key") == voice_key:
+            return {"available": True, "url": registry.get_storage().signed_url(prev.storage_key, get_settings().SIGNED_URL_TTL_SECONDS),
+                    "message": None}
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "preview.mp3")
         r = tts.synthesize(text=sample, voice=brief.get("voice") or None, language=brief.get("language", "pt-BR"), out_path=out, duration_hint=4)
         if r.data.get("silent") or not os.path.exists(out):
             return {"available": False, "url": None, "message": "O provedor de voz atual é de demonstração e não gera áudio."}
         a = _store(db, user.id, project, out, f"users/{user.id}/projects/{project.id}/voice-preview/{uuid.uuid4().hex}.mp3",
-                   "audio/mpeg", "audio", meta={"role": "preview"}, is_mock=r.is_mock)
+                   "audio/mpeg", "audio", meta={"role": "preview", "voice_key": voice_key}, is_mock=r.is_mock)
     return {"available": True, "url": registry.get_storage().signed_url(a.storage_key, get_settings().SIGNED_URL_TTL_SECONDS), "message": None}
 
 
@@ -729,6 +737,8 @@ def start_produce(db: Session, user: User, project: VideoProject, key: str):
     if project.settings.get("mode") == "assisted" and not (project.settings.get("approvals") or {}).get("script"):
         raise DomainError("Aprove o roteiro antes de produzir o vídeo.", code="approval_required")
     is_mock = _media_providers(db)
+    if _pending_audio(scenes_of(db, project), project.settings["brief"]):
+        registry.assert_tts_language(project.settings["brief"].get("language", "pt-BR"))
     if any((s.meta or {}).get("media_type") == "video" for s in _pending_images(scenes_of(db, project))):
         _assert_animation(db)
     cost, _ = produce_breakdown(db, project)
@@ -816,6 +826,7 @@ def _synthesize(db: Session, job: GenerationJob, project: VideoProject, sc: Vide
     r = tts.synthesize(text=sc.narration or "", voice=brief.get("voice") or None, language=brief.get("language", "pt-BR"),
                        out_path=path, duration_hint=sc.duration_seconds or 5)
     add_log(job, "voice", f"Narração da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
+    add_cost(job, r)
     meta = {**(sc.meta or {}), "audio_hash": _audio_hash(sc, brief)}
     if r.data.get("silent") or not os.path.exists(path):
         sc.audio_asset_id, meta["audio_silent"] = None, True
@@ -1313,6 +1324,7 @@ def start_auto(db: Session, user: User, project: VideoProject, key: str, extra_p
         raise DomainError("O modo automático já foi executado. Continue pelas etapas.", code="auto_done")
     llm = _llm(db)
     is_mock = _media_providers(db) or llm.is_mock
+    registry.assert_tts_language(project.settings["brief"].get("language", "pt-BR"))
     cost, _ = estimate(project)
     params = {"scene_limit": _scene_count(int(project.settings["duration_seconds"])), **(extra_params or {})}
     return _job(db, user, project, "yt_auto", cost, params, key, is_mock)

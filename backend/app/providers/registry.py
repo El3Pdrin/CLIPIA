@@ -35,7 +35,9 @@ def get_animation():
 
 @lru_cache
 def get_tts():
-    return {"mock": media_ai.MockTTS}.get(get_settings().provider("tts"), media_ai.NoTTS)()
+    from app.providers.polly import PollyTTS
+
+    return {"polly": PollyTTS, "mock": media_ai.MockTTS}.get(get_settings().provider("tts"), media_ai.NoTTS)()
 
 
 @lru_cache
@@ -93,6 +95,14 @@ def status() -> dict:
         "label": _LABELS["ffmpeg"],
     }
     return out
+
+
+def assert_tts_language(language: str | None) -> None:
+    """Idioma sem voz no provedor de narração: recusa ANTES de cobrar (o job falharia depois da reserva)."""
+    from app.core.errors import UserInputError
+
+    if not get_tts().supports_language(language):
+        raise UserInputError(f"Narração indisponível no idioma {language}: escolha outro idioma.", code="tts_language")
 
 
 def assert_enabled(db, *kinds: str) -> None:

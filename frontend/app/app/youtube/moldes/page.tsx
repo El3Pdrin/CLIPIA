@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { VoiceSelect } from "@/components/youtube/voice-select";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchField } from "@/components/ui/switch";
@@ -289,7 +290,7 @@ function Editor({ initial, cat, onClose }: { initial: Draft; cat: TemplatesCatal
             <Field label="Estilo narrativo"><Sel value={s.narrative_style} onChange={(v) => set({ narrative_style: v })} options={O.narrative_style} /></Field>
             <Field label="Duração desejada (segundos)"><Input type="number" min={15} max={3600} value={s.duration_seconds} onChange={(e) => set({ duration_seconds: Number(e.target.value) })} /></Field>
             <Field label="Tipo de narração"><Sel value={s.narration_type} onChange={(v) => set({ narration_type: v })} options={O.narration_type} /></Field>
-            <Field label="Voz" hint="Nome ou descrição da voz preferida"><Input value={s.voice} maxLength={80} onChange={(e) => set({ voice: e.target.value })} disabled={s.narration_type !== "ia"} /></Field>
+            <Field label="Voz" hint="Nome ou descrição da voz preferida"><VoiceSelect value={s.voice} language={s.language} onChange={(v) => set({ voice: v })} emptyLabel="Padrão do idioma" disabled={s.narration_type !== "ia"} /></Field>
             <Field label={`Velocidade da fala: ${s.speech_rate.toFixed(2)}x`}><input type="range" min={0.5} max={2} step={0.05} value={s.speech_rate} onChange={(e) => set({ speech_rate: Number(e.target.value) })} className="w-full accent-[var(--color-brand)]" /></Field>
             <div className="sm:col-span-2"><Field label="CTA padrão"><Input value={s.cta} maxLength={300} onChange={(e) => set({ cta: e.target.value })} placeholder="Ex.: Inscreva-se e ative o sininho" /></Field></div>
           </Section>

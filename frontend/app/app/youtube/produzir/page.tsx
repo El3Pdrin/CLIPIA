@@ -8,8 +8,8 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProjectStatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { VoiceSelect } from "@/components/youtube/voice-select";
 import { NativeSelect } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -202,7 +202,7 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Voz</Label>
-              <Input value={f.voice} maxLength={80} onChange={(e) => set({ voice: e.target.value })} placeholder="Ex.: feminina, calma (vazio = do molde)" />
+              <VoiceSelect value={f.voice} language={f.language} onChange={(v) => set({ voice: v })} emptyLabel="Do molde" placeholder="Ex.: feminina, calma (vazio = do molde)" />
             </div>
             <div className="space-y-2">
               <Label>Velocidade: {f.speech_rate.toFixed(2)}x</Label>

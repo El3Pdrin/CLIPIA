@@ -931,6 +931,13 @@ export interface SeoScore {
   recommendations: string[];
   disclaimer: string;
 }
+export interface VoiceCatalog {
+  provider: string;
+  language: string;
+  supported: boolean;
+  voices: { id: string; name: string; gender: "F" | "M" | string }[];
+}
+
 export interface ProductionSummary {
   id: string;
   title: string;
