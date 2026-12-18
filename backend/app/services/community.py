@@ -10,7 +10,7 @@ from datetime import timedelta
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core.config import get_settings
 from app.models import (
@@ -126,7 +126,11 @@ def can_view_post(post: CommunityPost | None, viewer: User) -> bool:
         return True
     if viewer.role == "admin":
         return True
-    return post.status == "active" and post.visibility in ("public", "unlisted")
+    if post.status != "active" or post.visibility not in ("public", "unlisted"):
+        return False
+    # Autor bloqueado: o conteúdo some também pelo link direto, como já acontece no feed.
+    author = object_session(post).get(User, post.user_id)
+    return bool(author and not author.is_blocked)
 
 
 def get_visible_post(db: Session, post_id: uuid.UUID, viewer: User) -> CommunityPost:

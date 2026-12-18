@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_PER_MINUTE: int = 120
     RATE_LIMIT_AUTH_PER_MINUTE: int = 10
+    # Tentativas de login por conta (qualquer IP) na janela; protege contra força bruta distribuída
+    LOGIN_ACCOUNT_MAX_ATTEMPTS: int = 10
+    LOGIN_ACCOUNT_WINDOW_SECONDS: int = 900
 
     # Provedores de IA
     AI_PROVIDER_MODE: Literal["mock", "live"] = "mock"
@@ -233,6 +236,8 @@ class Settings(BaseSettings):
             errors.append("CELERY_TASK_ALWAYS_EAGER deve ser false (use o worker)")
         if self.RATE_LIMIT_ENABLED is False:
             errors.append("RATE_LIMIT_ENABLED deve ser true")
+        if not (self.SMTP_HOST and self.SMTP_FROM):
+            errors.append("SMTP_HOST e SMTP_FROM são obrigatórios (recuperação de senha e confirmação de e-mail)")
         if self.GOOGLE_CLIENT_ID and not self.TOKEN_ENCRYPTION_KEY:
             errors.append("TOKEN_ENCRYPTION_KEY é obrigatória quando GOOGLE_CLIENT_ID está configurado")
         if self.PAYMENT_PROVIDER == "asaas" and self.ASAAS_ENV == "sandbox":
@@ -295,8 +300,6 @@ class Settings(BaseSettings):
         if self.ENV != "production":
             return []
         warnings = []
-        if not (self.SMTP_HOST and self.SMTP_FROM):
-            warnings.append("SMTP_HOST/SMTP_FROM não configurados: sem e-mail de confirmação, o bônus de boas-vindas não é liberado")
         if self.PAYMENT_PROVIDER == "mock":
             warnings.append("PAYMENT_PROVIDER=mock: compras e assinaturas ficam indisponíveis em produção")
         if self.AI_PROVIDER_MODE == "mock":

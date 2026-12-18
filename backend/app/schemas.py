@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, fie
 def password_strength(v: str) -> str:
     if not any(c.isdigit() for c in v) or not any(c.isalpha() for c in v):
         raise ValueError("A senha deve conter letras e números")
+    if len(v.encode()) > 72:  # o bcrypt ignora o que passa de 72 bytes
+        raise ValueError("A senha pode ter no máximo 72 bytes (cerca de 72 caracteres sem acentos)")
     return v
 
 
@@ -76,6 +78,13 @@ class ProfileUpdateIn(BaseModel):
     bio: str | None = Field(default=None, max_length=300)
     is_public: bool | None = None
 
+    @field_validator("avatar_url")
+    @classmethod
+    def _avatar_https(cls, v: str | None) -> str | None:
+        if v and (not v.lower().startswith("https://") or any(c.isspace() for c in v) or len(v) < 12):
+            raise ValueError("O avatar deve ser um endereço https://")
+        return v
+
 
 class UserOut(ORM):
     id: uuid.UUID
@@ -98,9 +107,8 @@ class VerifyEmailIn(BaseModel):
 
 
 class AuthOut(BaseModel):
+    """O token vai só no cookie httpOnly: não é devolvido no corpo (um XSS não conseguiria lê-lo)."""
     user: MeOut
-    access_token: str
-    token_type: str = "bearer"
 
 
 # ---------- Créditos ----------

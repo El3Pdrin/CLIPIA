@@ -91,7 +91,7 @@ def _reg(client, email):
     r = client.post(f"{API}/auth/register", json={"email": email, "password": "senha1234", "name": "Xu", "accept_terms": True})
     assert r.status_code == 201, r.text
     client.cookies.clear()
-    return r.json()["user"], {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return r.json()["user"], {"Authorization": f"Bearer {r.cookies['access_token']}"}
 
 
 def test_welcome_credits_once_per_mailbox(client, monkeypatch):

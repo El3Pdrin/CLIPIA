@@ -34,8 +34,6 @@ export interface Me extends User {
 
 export interface AuthOut {
   user: Me;
-  access_token: string;
-  token_type: string;
 }
 
 export interface RegisterIn {

@@ -450,16 +450,27 @@ def upload_attachment(db: Session, user: User, room: ChatRoom, file: UploadFile)
 
 
 # ---------------------------------------------------------------- pré-visualização de links (anti-SSRF)
-def _public_host(host: str) -> bool:
+def _public_ip(host: str) -> str | None:
+    """IP público do host (todos os endereços resolvidos precisam ser públicos); None se algum não for."""
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        return False
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
-            return False
-    return True
+        return None
+    ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not ips or any(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+                      or ip.is_unspecified for ip in ips):
+        return None
+    return str(ips[0])
+
+
+def _pinned(parsed, ip: str) -> tuple[str, dict, dict]:
+    """Conecta no IP já validado (sem nova resolução de DNS: evita DNS rebinding), mantendo Host e SNI originais."""
+    host = f"[{ip}]" if ":" in ip else ip
+    netloc = f"{host}:{parsed.port}" if parsed.port else host
+    url = parsed._replace(netloc=netloc).geturl()
+    host_header = parsed.hostname + (f":{parsed.port}" if parsed.port else "")
+    ext = {"sni_hostname": parsed.hostname} if parsed.scheme == "https" else {}
+    return url, {"Host": host_header}, ext
 
 
 def _meta(html: str, prop: str) -> str | None:
@@ -478,9 +489,11 @@ def fetch_preview(url: str) -> dict | None:
     with httpx.Client(timeout=3.0, follow_redirects=False, headers={"User-Agent": "CLIPIA-LinkPreview/1.0"}) as client:
         for _ in range(3):
             parsed = urlparse(current)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname or not _public_host(parsed.hostname):
+            ip = parsed.scheme in ("http", "https") and parsed.hostname and _public_ip(parsed.hostname)
+            if not ip:
                 return None
-            with client.stream("GET", current) as resp:
+            target, headers, ext = _pinned(parsed, ip)
+            with client.stream("GET", target, headers=headers, extensions=ext) as resp:
                 if resp.is_redirect and resp.headers.get("location"):
                     current = urljoin(current, resp.headers["location"])
                     continue

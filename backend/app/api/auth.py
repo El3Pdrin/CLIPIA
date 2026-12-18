@@ -3,18 +3,19 @@ import uuid
 from datetime import timedelta
 
 import jwt
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.deps import current_user
-from app.core.ratelimit import hit, limiter
+from app.core.deps import _token, current_user
+from app.core.ratelimit import client_ip, hit, limiter
 from app.core.security import (
     create_access_token,
     create_email_token,
+    decode_access_token,
     decode_email_token,
     hash_password,
     hash_token,
@@ -28,6 +29,10 @@ from app.services import credits, mailer, pricing
 router = APIRouter(tags=["auth"])
 log = logging.getLogger("auth")
 _DUMMY_HASH = hash_password("dummy-password-1")
+# Mesma mensagem para e-mail novo ou existente: o cadastro não confirma quem tem conta além do status.
+DUPLICATE_EMAIL = "Não foi possível criar a conta com este e-mail. Se ele já é seu, entre ou recupere a senha."
+REGISTER_PER_IP_HOUR = 20
+PASSWORD_CHANGE_PER_HOUR = 5
 
 
 def me_out(db: Session, user: User) -> MeOut:
@@ -45,10 +50,12 @@ def _set_cookie(resp: Response, token: str) -> None:
 
 
 @router.post("/auth/register", response_model=AuthOut, status_code=201, dependencies=[Depends(limiter("register", auth=True))])
-def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def register(data: RegisterIn, request: Request, response: Response, tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    if get_settings().RATE_LIMIT_ENABLED and not hit(f"register-hour:{client_ip(request)}", REGISTER_PER_IP_HOUR, 3600):
+        raise HTTPException(429, "Muitos cadastros a partir desta rede. Tente novamente mais tarde.")
     email = data.email.lower().strip()
     if db.scalar(select(User.id).where(User.email == email)):
-        raise HTTPException(409, "E-mail já cadastrado")
+        raise HTTPException(409, DUPLICATE_EMAIL)
     user = User(email=email, password_hash=hash_password(data.password), role="user", terms_accepted_at=utcnow())
     user.profile = UserProfile(name=data.name.strip())
     db.add(user)
@@ -58,12 +65,11 @@ def register(data: RegisterIn, response: Response, tasks: BackgroundTasks, db: S
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "E-mail já cadastrado") from None
+        raise HTTPException(409, DUPLICATE_EMAIL) from None
     if welcome_pending(db, user):
         _send_verification(tasks, user)
-    token = create_access_token(str(user.id), user.role, user.token_version)
-    _set_cookie(response, token)
-    return AuthOut(user=me_out(db, user), access_token=token)
+    _set_cookie(response, create_access_token(str(user.id), user.role, user.token_version))
+    return AuthOut(user=me_out(db, user))
 
 
 def _send_verification(tasks: BackgroundTasks, user: User) -> None:
@@ -141,7 +147,13 @@ def _grant_welcome(db: Session, user: User) -> None:
 
 @router.post("/auth/login", response_model=AuthOut, dependencies=[Depends(limiter("login", auth=True))])
 def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == data.email.lower().strip()))
+    email = data.email.lower().strip()
+    s = get_settings()
+    # Limite por conta, de qualquer IP: força bruta distribuída esbarra aqui mesmo trocando de endereço.
+    if s.RATE_LIMIT_ENABLED and not hit(f"login-account:{hash_token(email)[:32]}", s.LOGIN_ACCOUNT_MAX_ATTEMPTS,
+                                        s.LOGIN_ACCOUNT_WINDOW_SECONDS):
+        raise HTTPException(429, "Muitas tentativas de login nesta conta. Aguarde alguns minutos e tente novamente.")
+    user = db.scalar(select(User).where(User.email == email))
     if not user:
         verify_password(data.password, _DUMMY_HASH)  # tempo constante
         raise HTTPException(401, "E-mail ou senha incorretos")
@@ -151,14 +163,24 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         raise HTTPException(403, "Conta bloqueada. Entre em contato com o suporte.")
     user.last_login_at = utcnow()
     db.commit()
-    token = create_access_token(str(user.id), user.role, user.token_version)
-    _set_cookie(response, token)
-    return AuthOut(user=me_out(db, user), access_token=token)
+    _set_cookie(response, create_access_token(str(user.id), user.role, user.token_version))
+    return AuthOut(user=me_out(db, user))
 
 
 @router.post("/auth/logout", status_code=204)
-def logout(response: Response):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Encerra a sessão no servidor: o token deixa de valer (em todos os dispositivos), não só o cookie."""
     s = get_settings()
+    token = _token(request)
+    if token:
+        try:
+            payload = decode_access_token(token)
+            user = db.get(User, uuid.UUID(payload["sub"]))
+        except (jwt.PyJWTError, KeyError, ValueError):
+            user = None
+        if user and payload.get("tv") == user.token_version:
+            user.token_version += 1
+            db.commit()
     response.delete_cookie("access_token", path="/", domain=s.COOKIE_DOMAIN)
     response.status_code = 204
     return response
@@ -175,16 +197,18 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @router.post("/auth/password/forgot", status_code=202, dependencies=[Depends(limiter("forgot", auth=True))])
-def forgot(data: ForgotIn, db: Session = Depends(get_db)):
+def forgot(data: ForgotIn, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == data.email.lower().strip()))
     if user and not user.is_blocked:
         raw, hashed = new_reset_token()
         user.reset_token_hash, user.reset_token_expires_at = hashed, utcnow() + timedelta(hours=1)
         db.commit()
         link = f"{get_settings().FRONTEND_URL}/redefinir-senha?token={raw}"
-        # Envio de e-mail: integrar provedor SMTP/transacional. Em desenvolvimento o link vai para o log.
-        if get_settings().ENV != "production":
-            log.warning("Link de redefinição (dev): %s", link)
+        # Em segundo plano: a resposta não muda (nem demora mais) quando o e-mail existe.
+        tasks.add_task(mailer.send, user.email, "Redefinição de senha da CLIPIA",
+                       "Olá!\n\nRecebemos um pedido para redefinir a senha da sua conta na CLIPIA. Para criar uma nova senha, acesse:\n\n"
+                       f"{link}\n\nO link vale por 1 hora e só pode ser usado uma vez. "
+                       "Se você não pediu a redefinição, ignore este e-mail: sua senha continua a mesma.\n")
     return {"detail": "Se o e-mail existir, enviaremos instruções."}
 
 
@@ -224,8 +248,10 @@ def update_me(data: ProfileUpdateIn, user: User = Depends(current_user), db: Ses
     return me_out(db, user)
 
 
-@router.post("/users/me/password", status_code=204, tags=["users"])
+@router.post("/users/me/password", status_code=204, tags=["users"], dependencies=[Depends(limiter("change-password", auth=True))])
 def change_password(data: ChangePasswordIn, response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if get_settings().RATE_LIMIT_ENABLED and not hit(f"change-password-user:{user.id}", PASSWORD_CHANGE_PER_HOUR, 3600):
+        raise HTTPException(429, "Muitas tentativas de troca de senha. Tente novamente em uma hora.")
     if not verify_password(data.current_password, user.password_hash):
         raise HTTPException(400, "Senha atual incorreta")
     user.password_hash = hash_password(data.new_password)

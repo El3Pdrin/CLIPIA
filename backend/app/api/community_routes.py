@@ -176,6 +176,8 @@ def delete_post(post_id: uuid.UUID, request: Request, user: User = Depends(curre
     if not post:
         raise HTTPException(404, "Publicação não encontrada")
     if post.user_id == user.id:
+        if post.status == "removed":  # preserva a evidência da moderação (e as denúncias ligadas a ela)
+            raise HTTPException(409, "Esta publicação foi removida pela moderação e não pode ser excluída.")
         db.delete(post)
     elif user.role == "admin":
         post.status = "removed"

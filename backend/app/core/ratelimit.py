@@ -9,19 +9,21 @@ from app.core.config import get_settings
 _mem: dict[str, tuple[int, float]] = {}
 _lock = threading.Lock()
 _redis = None
-_redis_failed = False
+_redis_failed_at = 0.0
+REDIS_RETRY_SECONDS = 30
 
 
 def _client():
-    global _redis, _redis_failed
-    if _redis is None and not _redis_failed and get_settings().ENV != "test":
+    global _redis, _redis_failed_at
+    if _redis is None and get_settings().ENV != "test" and time.monotonic() - _redis_failed_at >= REDIS_RETRY_SECONDS:
         try:
             import redis
 
-            _redis = redis.Redis.from_url(get_settings().REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5)
-            _redis.ping()
+            r = redis.Redis.from_url(get_settings().REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5)
+            r.ping()
+            _redis = r
         except Exception:
-            _redis, _redis_failed = None, True
+            _redis, _redis_failed_at = None, time.monotonic()
     return _redis
 
 
@@ -35,7 +37,7 @@ def hit(key: str, limit: int, window: int = 60) -> bool:
                 r.expire(k, window)
             return n <= limit
         except Exception:
-            pass
+            _drop_redis()
     now = time.time()
     with _lock:
         count, start = _mem.get(key, (0, now))
@@ -44,6 +46,12 @@ def hit(key: str, limit: int, window: int = 60) -> bool:
         count += 1
         _mem[key] = (count, start)
         return count <= limit
+
+
+def _drop_redis() -> None:
+    """Redis caiu no meio do uso: volta para a memória e tenta reconectar depois de REDIS_RETRY_SECONDS."""
+    global _redis, _redis_failed_at
+    _redis, _redis_failed_at = None, time.monotonic()
 
 
 def reset() -> None:

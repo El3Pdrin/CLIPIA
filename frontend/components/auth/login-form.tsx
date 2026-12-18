@@ -17,8 +17,15 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
-function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+/** Só caminhos internos: rejeita "//host", "/\\host", esquemas e qualquer coisa que resolva para outra origem. */
+export function safeNext(next: string | null, origin = "https://clipia.local"): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || /[\\\s]/.test(next)) return "/app";
+  try {
+    const url = new URL(next, origin);
+    return url.origin === origin ? url.pathname + url.search + url.hash : "/app";
+  } catch {
+    return "/app";
+  }
 }
 
 export function LoginForm() {
