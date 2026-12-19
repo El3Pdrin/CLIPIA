@@ -217,6 +217,7 @@ export interface Package {
 export interface Pricing {
   base_pack: { credits?: number; price_cents?: number; price_label?: string };
   story: Record<string, number>;
+  animation_per_second?: number;
   edits: Record<string, number>;
   clips: Record<string, number>;
   youtube?: Record<string, number>;
@@ -341,6 +342,7 @@ export interface StoryScene {
   visual_prompt: string;
   duration_seconds: number;
   character_names: string[];
+  animate?: boolean;
 }
 
 export interface StoryScript {

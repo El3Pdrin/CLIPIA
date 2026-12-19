@@ -32,7 +32,9 @@ def get_image():
 
 @lru_cache
 def get_animation():
-    return {"mock": media_ai.MockAnimation}.get(get_settings().provider("animation"), media_ai.NoAnimation)()
+    from app.providers.runway import RunwayAnimation
+
+    return {"runway": RunwayAnimation, "mock": media_ai.MockAnimation}.get(get_settings().provider("animation"), media_ai.NoAnimation)()
 
 
 @lru_cache

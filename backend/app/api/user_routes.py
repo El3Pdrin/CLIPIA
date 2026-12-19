@@ -310,7 +310,8 @@ def project_detail(db: Session, p: VideoProject) -> ProjectDetailOut:
     jobs = db.scalars(select(GenerationJob).where(GenerationJob.project_id == p.id).order_by(GenerationJob.created_at.desc()).limit(20))
     base = ProjectOut.model_validate(p).model_dump()
     return ProjectDetailOut(**base, scenes=[SceneOut.model_validate(s) for s in p.scenes],
-                            assets=[AssetOut.model_validate(a) for a in assets if a.kind != "transcript"],
+                            assets=[AssetOut.model_validate(a) for a in assets
+                                    if a.kind not in ("transcript", "anim_cache", "anim_cache_img")],
                             jobs=[JobOut.model_validate(j) for j in jobs])
 
 

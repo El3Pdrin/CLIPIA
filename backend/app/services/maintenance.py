@@ -106,7 +106,10 @@ def purge_deleted_projects(batch: int = 200) -> int:
 
 
 def cleanup_storage() -> dict:
-    return {"work_dirs": cleanup_work_dirs(), "deleted_projects": purge_deleted_projects()}
+    from app.services import animation
+
+    return {"work_dirs": cleanup_work_dirs(), "deleted_projects": purge_deleted_projects(),
+            "animation_cache_projects": animation.purge()}
 
 
 def cleanup_orphan_attachments(max_age_hours: int = ORPHAN_ATTACHMENT_HOURS, batch: int = 500) -> int:

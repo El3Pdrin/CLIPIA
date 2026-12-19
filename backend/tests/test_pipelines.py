@@ -162,6 +162,8 @@ def test_story_full_edit_priced_by_scene_count_and_edits_reuse_voice_and_animati
 
     monkeypatch.setattr(type(tts), "synthesize", count_tts)
     monkeypatch.setattr(type(anim), "animate", count_anim)
+    body = {**script, "scenes": [{**s, "animate": True} for s in script["scenes"]]}  # "Animar com IA" em todas
+    assert client.put(f"{API}/stories/projects/{pid}/script", json=body, headers=h).status_code == 200
     g = client.post(f"{API}/stories/projects/{pid}/generate", headers=h).json()
     assert g["status"] == "succeeded" and calls == {"tts": n, "anim": n}
     scene = client.get(f"{API}/projects/{pid}", headers=h).json()["scenes"][0]
@@ -175,9 +177,10 @@ def test_story_full_edit_priced_by_scene_count_and_edits_reuse_voice_and_animati
                     json={"edit_type": "text", "scene_id": scene["id"], "payload": {"narration": "Texto novo"}}, headers=h).json()
     assert e["status"] == "succeeded" and calls["tts"] == n + 1  # só a narração alterada é refeita
     # modo variável: edição completa cobra pelo número real de cenas
-    monkeypatch.setattr(cost_engine, "story_estimate", lambda *, duration_seconds, scenes: {"credits": 7 * scenes, "mode": "variable"})
+    monkeypatch.setattr(cost_engine, "story_estimate", lambda *, duration_seconds, scenes, **kw: {"credits": 7 * scenes, "mode": "variable"})
     q = client.post(f"{API}/stories/projects/{pid}/edits", json={"edit_type": "full", "dry_run": True}, headers=h).json()
-    assert q["credits"] == 7 * n
+    secs = sum(max(2, min(10, -(-s["duration_seconds"] // 1))) for s in script["scenes"])
+    assert q["credits"] == 7 * n + 6 * secs  # + animação com IA das cenas marcadas
 
 
 def test_clips_process_uses_quoted_source_and_upload_blocked_while_busy(client):

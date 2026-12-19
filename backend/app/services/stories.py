@@ -2,6 +2,7 @@
 personagens → imagem/animação/TTS → render FFmpeg → entrega."""
 import hashlib
 import json
+import math
 import os
 import shutil
 import uuid
@@ -17,7 +18,7 @@ from app.media import ffmpeg
 from app.models import GenerationJob, User, VideoAsset, VideoCharacter, VideoEdit, VideoProject, VideoScene
 from app.providers import registry
 from app.schemas import StoryScript
-from app.services import characters, cost_engine, pricing
+from app.services import animation, characters, cost_engine, pricing
 from app.services.jobs import add_cost, add_log, assert_project_idle, create_job, set_stage
 
 
@@ -124,11 +125,13 @@ def _save_script(db: Session, project: VideoProject, script: StoryScript, chars:
             sc.title, sc.narration, sc.visual_prompt = s.title, s.narration, s.visual_prompt
             sc.caption = s.narration if sc.caption in (None, "", sc.narration) else sc.caption
             sc.duration_seconds, sc.character_ids, sc.dirty = s.duration_seconds, cids, sorted(dirty)
+            sc.meta = {**(sc.meta or {}), "animate": s.animate}
             keep_ids.add(sc.id)
         else:
             sc = VideoScene(project_id=project.id, kind="story_scene", index=i, title=s.title, narration=s.narration,
                             visual_prompt=s.visual_prompt, caption=s.narration, duration_seconds=s.duration_seconds,
-                            character_ids=cids, status="draft", dirty=["scene_image"] if mark_dirty else [])
+                            character_ids=cids, status="draft", dirty=["scene_image"] if mark_dirty else [],
+                            meta={"animate": s.animate})
             db.add(sc)
     for idx, sc in old.items():
         if idx >= len(script.scenes):
@@ -181,15 +184,46 @@ def update_script(db: Session, user: User, project: VideoProject, script: StoryS
 
 
 # ---------- Geração ----------
-def _ensure_generation_providers(project: VideoProject) -> bool:
-    img, anim, tts = registry.get_image(), registry.get_animation(), registry.get_tts()
-    for p in (img, anim, tts):
+def _ensure_generation_providers(project: VideoProject, animate: bool = False) -> bool:
+    """Animação só é exigida quando alguma cena marcada como "Animar com IA" será animada neste job."""
+    used = [registry.get_image(), registry.get_tts()] + ([registry.get_animation()] if animate else [])
+    for p in used:
         if not p.configured():
             raise ProviderNotConfigured(f"{getattr(p, 'label', p.name)} aguardando configuração")
     registry.assert_tts_language((project.settings or {}).get("language", "pt-BR"))
     if not ffmpeg.available() and get_settings().AI_PROVIDER_MODE != "mock":
         raise ProviderNotConfigured("Render (FFmpeg) aguardando configuração no servidor")
-    return img.is_mock or anim.is_mock or tts.is_mock
+    return any(p.is_mock for p in used)
+
+
+# ---------- Animação com IA (adicional por segundo animado) ----------
+def _animates(sc: VideoScene) -> bool:
+    return bool((sc.meta or {}).get("animate"))
+
+
+def _anim_key(sc: VideoScene, aspect: str) -> str:
+    """Animação atual da cena: reaproveitada enquanto imagem, duração, movimento e provedor não mudam."""
+    return _key(str(sc.image_asset_id), animation.seconds(sc.duration_seconds), aspect,
+                animation.motion_prompt(sc.visual_prompt), registry.get_animation().name)
+
+
+def animation_needed(project: VideoProject, scenes: list[VideoScene], regen: set | None) -> list[VideoScene]:
+    """Cenas cuja animação será gerada (e cobrada) no job: marcadas para animar e sem animação válida.
+    regen=None: geração completa (todas as imagens mudam); senão, ids das cenas que terão imagem nova."""
+    aspect = (project.settings or {}).get("aspect", "9:16")
+    return [s for s in scenes if _animates(s) and (regen is None or s.id in regen
+                                                   or (s.meta or {}).get("anim_key") != _anim_key(s, aspect))]
+
+
+def animation_credits(scenes: list[VideoScene]) -> int:
+    return sum(animation.price(animation.seconds(s.duration_seconds)) for s in scenes)
+
+
+def _animation_item(scenes: list[VideoScene]) -> dict | None:
+    if not scenes:
+        return None
+    secs = sum(animation.seconds(s.duration_seconds) for s in scenes)
+    return {"item": f"Animação com IA: {len(scenes)} cena(s), {secs}s animados", "credits": animation_credits(scenes)}
 
 
 def estimate(project: VideoProject, scenes: int | None = None) -> dict:
@@ -197,7 +231,8 @@ def estimate(project: VideoProject, scenes: int | None = None) -> dict:
     d = (project.settings or {}).get("duration_seconds")
     if not d:
         raise UserInputError("Gere ou defina o roteiro antes")
-    return cost_engine.story_estimate(duration_seconds=int(d), scenes=scenes or 1)
+    # a animação é cobrada à parte (adicional por segundo animado das cenas marcadas)
+    return cost_engine.story_estimate(duration_seconds=int(d), scenes=scenes or 1, include_animation=False)
 
 
 def full_cost(project: VideoProject, scenes: int | None = None) -> int:
@@ -212,7 +247,10 @@ def quote(db: Session, project: VideoProject) -> tuple[int, list[dict]]:
     label = f"História de {project.settings.get('duration_seconds')}s, {len(sc)} cena(s) (geração completa)"
     if est["mode"] == "variable":
         label += " — orçamento máximo; se o custo real for menor, a diferença é devolvida"
-    return est["credits"], [{"item": label, "credits": est["credits"]}]
+    items = [{"item": label, "credits": est["credits"]}]
+    if extra := _animation_item(animation_needed(project, sc, None)):
+        items.append(extra)
+    return sum(i["credits"] for i in items), items
 
 
 def start_generate(db: Session, user: User, project: VideoProject, idem_key: str):
@@ -221,13 +259,25 @@ def start_generate(db: Session, user: User, project: VideoProject, idem_key: str
         raise UserInputError("O projeto ainda não tem roteiro")
     _check_scenes(project, scenes)
     assert_project_idle(db, user, project, idem_key)
-    registry.assert_enabled(db, "image", "animation", "tts", "storage")
-    is_mock = _ensure_generation_providers(project)
-    est = estimate(project, len(story_scenes(db, project)))
-    cost = est["credits"]
+    anim = animation_needed(project, scenes, None)
+    if anim:
+        animation.assert_refusal_limit(db, user.id)
+    registry.assert_enabled(db, "image", "tts", "storage", *(("animation",) if anim else ()))
+    is_mock = _ensure_generation_providers(project, animate=bool(anim))
+    est = estimate(project, len(scenes))
+    cost = est["credits"] + animation_credits(anim)
     return create_job(db, user=user, project=project, type_="story_generate", cost=cost,
-                      params={"full": True, "cost_mode": est["mode"]},
+                      params={"full": True, "cost_mode": est["mode"], "animate_scene_ids": [str(s.id) for s in anim],
+                              "animation_credits": animation_credits(anim)},
                       idem_key=idem_key, is_mock=is_mock)
+
+
+def _edit_animations(db: Session, project: VideoProject, edit_type: str, scene_id) -> list[VideoScene]:
+    scenes = story_scenes(db, project)
+    if edit_type == "full":
+        return animation_needed(project, scenes, None)
+    sid = uuid.UUID(str(scene_id)) if edit_type == "scene_image" and scene_id else None
+    return animation_needed(project, scenes, {sid} if sid else set())
 
 
 def plan_edit(db: Session, project: VideoProject, edit_type: str, scene_id) -> tuple[int, list[str], str]:
@@ -236,21 +286,30 @@ def plan_edit(db: Session, project: VideoProject, edit_type: str, scene_id) -> t
         n = len(story_scenes(db, project))
         if not n:
             raise UserInputError("O projeto ainda não tem roteiro")
-        return full_cost(project, n), ["images", "voice", "animation", "render"], "Nova geração completa: custo integral"
-    if not has_render(db, project):
+        cost, reprocess, label = full_cost(project, n), ["images", "voice", "animation", "render"], "Nova geração completa: custo integral"
+    elif not has_render(db, project):
         raise UserInputError("Gere a história antes de editar o vídeo")
-    if edit_type == "scene_image":
+    elif edit_type == "scene_image":
         if not scene_id:
             raise UserInputError("Informe a cena")
-        return p["scene_image"], ["image:1", "render"], "Troca de imagem de 1 cena + novo render"
-    return p[edit_type], ["render"], "Edição textual/legenda/música: apenas novo render"
+        cost, reprocess, label = p["scene_image"], ["image:1", "render"], "Troca de imagem de 1 cena + novo render"
+    else:
+        cost, reprocess, label = p[edit_type], ["render"], "Edição textual/legenda/música: apenas novo render"
+    anim = _edit_animations(db, project, edit_type, scene_id)
+    if anim:
+        cost += animation_credits(anim)
+        label += f" + animação com IA de {len(anim)} cena(s)"
+    return cost, reprocess, label
 
 
 def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, scene_id, payload: dict, idem_key: str):
     assert_project_idle(db, user, project, idem_key)  # antes de aplicar a edição nas cenas
     cost, reprocess, _ = plan_edit(db, project, edit_type, scene_id)
-    registry.assert_enabled(db, "image", "animation", "tts", "storage")
-    is_mock = _ensure_generation_providers(project)
+    anim = _edit_animations(db, project, edit_type, scene_id)
+    if anim:
+        animation.assert_refusal_limit(db, user.id)
+    registry.assert_enabled(db, "image", "tts", "storage", *(("animation",) if anim else ()))
+    is_mock = _ensure_generation_providers(project, animate=bool(anim))
     scene = None
     if scene_id:
         scene = db.get(VideoScene, scene_id)
@@ -272,7 +331,8 @@ def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, s
     scenes = story_scenes(db, project)
     _check_scenes(project, scenes)  # inclui a narração editada acima
     jt = "story_generate" if edit_type == "full" else "story_edit"
-    params = {"edit_type": edit_type, "scene_id": str(scene_id) if scene_id else None, "full": edit_type == "full"}
+    params = {"edit_type": edit_type, "scene_id": str(scene_id) if scene_id else None, "full": edit_type == "full",
+              "animate_scene_ids": [str(s.id) for s in anim], "animation_credits": animation_credits(anim)}
     if edit_type == "full":
         params["cost_mode"] = estimate(project, len(scenes))["mode"]  # mesmo acerto final da geração inicial
     job, created = create_job(db, user=user, project=project, type_=jt, cost=cost, params=params,
@@ -284,34 +344,68 @@ def start_edit(db: Session, user: User, project: VideoProject, edit_type: str, s
     return job, created
 
 
+def _scene_characters(db, job, sc) -> list[VideoCharacter]:
+    if not sc.character_ids:
+        return []
+    return list(db.scalars(select(VideoCharacter).where(VideoCharacter.user_id == job.user_id,
+                                                        VideoCharacter.id.in_([uuid.UUID(c) for c in sc.character_ids]))))
+
+
+def _image_prompt(sc, chars) -> str:
+    return sc.visual_prompt + "".join(f" | {c.name}: {c.visual_traits}" for c in chars if c.visual_traits)
+
+
+def _store_image(db, job, project, sc, path, is_mock: bool) -> None:
+    key = f"users/{job.user_id}/projects/{project.id}/images/{sc.id}-{job.id}.png"
+    registry.get_storage().put_file(path, key, "image/png")
+    a = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="image", storage_key=key,
+                   content_type="image/png", size_bytes=os.path.getsize(path), is_mock=is_mock)
+    db.add(a)
+    db.flush()
+    sc.image_asset_id = a.id
+
+
 def _gen_image(db, job, project, sc, work) -> None:
     img = registry.get_image()
     path = os.path.join(work, f"img_{sc.index}.png")
-    chars = []
-    if sc.character_ids:
-        chars = list(db.scalars(select(VideoCharacter).where(VideoCharacter.user_id == job.user_id,
-                                                             VideoCharacter.id.in_([uuid.UUID(c) for c in sc.character_ids]))))
-    prompt = sc.visual_prompt + "".join(f" | {c.name}: {c.visual_traits}" for c in chars if c.visual_traits)
+    prompt = _image_prompt(sc, _scene_characters(db, job, sc))
     refs = characters.reference_paths(db, job.user_id, sc.character_ids, work)
     r = img.generate_image(prompt=prompt, aspect=project.settings.get("aspect", "9:16"), out_path=path,
                            label=sc.title or f"Cena {sc.index + 1}", references=refs)
     add_log(job, "images", f"Imagem cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live",
             references=len(refs))
     add_cost(job, r)
-    key = f"users/{job.user_id}/projects/{project.id}/images/{sc.id}-{job.id}.png"
-    registry.get_storage().put_file(path, key, "image/png")
-    a = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="image", storage_key=key,
-                   content_type="image/png", size_bytes=os.path.getsize(path), is_mock=r.is_mock)
-    db.add(a)
-    db.flush()
-    sc.image_asset_id = a.id
+    _store_image(db, job, project, sc, path, r.is_mock)
+
+
+def _paid_animations(job) -> set[str]:
+    return set((job.params or {}).get("animate_scene_ids") or [])
+
+
+def _scene_image(db, job, project, sc, work, prepared: dict) -> None:
+    """Imagem nova da cena. Cena animada: antes, procura o segmento pago numa tentativa anterior que falhou com o
+    mesmo conteúdo (imagem de origem + vídeo), para não pagar o provedor de animação de novo."""
+    if _animates(sc) and str(sc.id) in _paid_animations(job):
+        aspect = project.settings.get("aspect", "9:16")
+        chars = _scene_characters(db, job, sc)
+        key = animation.content_key("scene", _image_prompt(sc, chars), sorted(str(c.reference_asset_id) for c in chars),
+                                    aspect, registry.get_image().name, get_settings().GEMINI_IMAGE_MODEL,
+                                    animation.seconds(sc.duration_seconds), animation.motion_prompt(sc.visual_prompt))
+        prepared[sc.id] = {"key": key}
+        if hit := animation.reuse(db, job, sc, key, work):
+            _store_image(db, job, project, sc, hit[0], False)
+            prepared[sc.id] = {"key": key, "video": hit[1], "result": hit[2]}
+            return
+    _gen_image(db, job, project, sc, work)
 
 
 def _key(*parts) -> str:
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:32]
 
 
-def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list[VideoScene], work: str) -> None:
+def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list[VideoScene], work: str,
+            prepared: dict | None = None) -> None:
+    prepared = prepared or {}
     storage = registry.get_storage()
     aspect = project.settings.get("aspect", "9:16")
     set_stage(db, job, "voice", 60, "Sintetizando narração")
@@ -349,31 +443,56 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
                 sc.audio_asset_id = aa.id
             meta.update(tts_key=tts_key, tts_silent=silent)
             tts_info = f"TTS={t.provider}" + (" (mock)" if t.is_mock else "")
-        # Animação: o MP4 gerado pelo provedor é guardado (scene_video) e usado no render; sem arquivo (mock),
-        # o render aplica zoom suave na imagem. Animação já paga é reaproveitada enquanto imagem/duração não mudam.
-        anim_key = _key(str(sc.image_asset_id), sc.duration_seconds, aspect)
+        # Animação com IA só nas cenas marcadas (adicional pago); as demais recebem zoom suave no render. O MP4 do
+        # provedor é guardado (scene_video) e reaproveitado enquanto imagem, duração e movimento não mudam.
         anim_path = os.path.join(work, f"anim_{sc.index}.mp4")
         video = None
-        if meta.get("anim_key") == anim_key:
+        if not _animates(sc):
+            # animação já paga (se houver) continua guardada: religar a opção reaproveita sem nova cobrança
+            anim_info = "zoom suave"
+        elif meta.get("anim_key") == (anim_key := _anim_key(sc, aspect)):
             if sc.output_asset_id and (va := db.get(VideoAsset, sc.output_asset_id)):
                 storage.get_file(va.storage_key, anim_path)
                 video = anim_path
-            anim_info = "reaproveitada"
+            anim_info = "animação reaproveitada"
         else:
-            a = anim.animate(image_path=img_path, duration_seconds=sc.duration_seconds or 5, aspect=aspect, out_path=anim_path)
-            job.provider_cost_cents += a.cost_cents
+            if str(sc.id) not in _paid_animations(job):  # roteiro bloqueado durante o job: não deveria acontecer
+                raise TechnicalError(f"Animação da cena {sc.index + 1} fora do orçamento deste job", code="animation_unpaid",
+                                     stage="animation")
+            secs, prompt = animation.seconds(sc.duration_seconds), animation.motion_prompt(sc.visual_prompt)
+            prep = prepared.get(sc.id) or {}
+            if not prep.get("video") and not prep.get("key"):
+                # imagem mantida (edição sem troca de imagem): segmento de uma tentativa anterior com a mesma imagem
+                prep = {"key": animation.content_key("asset", str(sc.image_asset_id), aspect, secs, prompt)}
+                if hit := animation.reuse(db, job, sc, prep["key"], work):
+                    prep.update(video=hit[1], result=hit[2])
+            if prep.get("video"):
+                shutil.copyfile(prep["video"], anim_path)
+                if prep.get("result") is not None:  # tarefa retomada: custo entra no acerto da animação
+                    prepared["_anim_cents"] = prepared.get("_anim_cents", 0) + (prep["result"].cost_cents or 0)
+                a_mock, anim_info = False, f"animação={anim.name} (reaproveitada)"
+            else:
+                set_stage(db, job, "animation", 62, f"Animando a cena {sc.index + 1} com IA")
+                a = animation.animate(db, job, sc, key=prep["key"], image_path=img_path, secs=secs, aspect=aspect,
+                                      prompt=prompt, out_path=anim_path)
+                if anim.is_mock:
+                    add_cost(job, a)
+                prepared["_anim_cents"] = prepared.get("_anim_cents", 0) + (a.cost_cents or 0)
+                a_mock, anim_info = a.is_mock, f"animação={a.provider}" + (" (mock)" if a.is_mock else "")
             sc.output_asset_id = None
             if os.path.isfile(anim_path) and os.path.getsize(anim_path) > 0:
                 key = f"users/{job.user_id}/projects/{project.id}/animations/{sc.id}-{job.id}.mp4"
                 storage.put_file(anim_path, key, "video/mp4")
                 va = VideoAsset(user_id=job.user_id, project_id=project.id, scene_id=sc.id, kind="scene_video", storage_key=key,
-                                content_type="video/mp4", size_bytes=os.path.getsize(anim_path), is_mock=a.is_mock)
+                                content_type="video/mp4", size_bytes=os.path.getsize(anim_path), is_mock=a_mock,
+                                duration_seconds=secs)
                 db.add(va)
                 db.flush()
                 sc.output_asset_id = va.id
                 video = anim_path
-            meta["anim_key"] = anim_key
-            anim_info = f"animação={a.provider}" + (" (mock)" if a.is_mock else "")
+            # chave anterior guardada: se o job falhar, o descarte volta a animação anterior e a chave dela (sem
+            # isso, a próxima edição cobraria de novo uma animação já paga e ainda válida)
+            meta.update(anim_key_prev=meta.get("anim_key"), anim_job=str(job.id), anim_key=anim_key)
         sc.meta = meta
         add_log(job, "voice", f"Cena {sc.index + 1}: narração {tts_info}, {anim_info}")
         items.append({"image": img_path, "video": video, "duration": float(sc.duration_seconds or 5),
@@ -413,16 +532,21 @@ def handle_generate(db: Session, job: GenerationJob) -> None:
     project = db.get(VideoProject, job.project_id)
     scenes = story_scenes(db, project)
     work = _work_dir(job.id)
+    prepared: dict = {}
     try:
         for i, sc in enumerate(scenes):
             set_stage(db, job, "images", 5 + int(50 * i / max(1, len(scenes))), f"Gerando imagem {i + 1}/{len(scenes)}")
-            _gen_image(db, job, project, sc, work)
-        _render(db, job, project, scenes, work)
+            _scene_image(db, job, project, sc, work, prepared)
+        _render(db, job, project, scenes, work, prepared)
         job.result = {"scenes": len(scenes)}
-        final = cost_engine.final_credits(mode=(job.params or {}).get("cost_mode", "table"), reserved=job.cost_credits,
-                                          provider_cost_cents=0 if job.is_mock else job.provider_cost_cents)
+        # A animação é um adicional de preço fixo por segundo: o acerto pelo custo real (modo variável) vale só para a
+        # parte base da história, sem o custo nem os créditos da animação.
+        anim_cr = int((job.params or {}).get("animation_credits") or 0)
+        base_cost = max(0, (job.provider_cost_cents or 0) - math.ceil(prepared.get("_anim_cents", 0)))
+        final = cost_engine.final_credits(mode=(job.params or {}).get("cost_mode", "table"), reserved=job.cost_credits - anim_cr,
+                                          provider_cost_cents=0 if job.is_mock else base_cost)
         if final is not None:
-            job.result["final_credits"] = final
+            job.result["final_credits"] = final + anim_cr
         db.flush()
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -432,17 +556,18 @@ def handle_edit(db: Session, job: GenerationJob) -> None:
     project = db.get(VideoProject, job.project_id)
     scenes = story_scenes(db, project)
     work = _work_dir(job.id)
+    prepared: dict = {}
     try:
         if job.params.get("edit_type") == "scene_image":
             sc = next((s for s in scenes if str(s.id) == job.params["scene_id"]), None)
             if not sc:
                 raise UserInputError("Cena não encontrada")
             set_stage(db, job, "images", 20, f"Regenerando imagem da cena {sc.index + 1}")
-            _gen_image(db, job, project, sc, work)
+            _scene_image(db, job, project, sc, work, prepared)
         for sc in scenes:  # cenas novas (sem imagem) entram no custo apenas via scene_image/full
             if not sc.image_asset_id:
                 raise UserInputError(f"A cena {sc.index + 1} não tem imagem: regenere a cena ou faça uma geração completa")
-        _render(db, job, project, scenes, work)
+        _render(db, job, project, scenes, work, prepared)
         db.flush()
     finally:
         shutil.rmtree(work, ignore_errors=True)

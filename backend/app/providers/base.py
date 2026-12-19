@@ -70,8 +70,14 @@ class ImageProvider(Provider):
 
 class AnimationProvider(Provider):
     @abstractmethod
-    def animate(self, *, image_path: str, duration_seconds: float, aspect: str, out_path: str) -> ProviderResult:
-        """Escreve MP4 em out_path. Mock: retorna data={"strategy": "kenburns"} e o render faz zoom simples."""
+    def animate(self, *, image_path: str, duration_seconds: float, aspect: str, out_path: str, prompt: str | None = None,
+                seed: int | None = None, on_task=None) -> ProviderResult:
+        """Escreve MP4 em out_path. prompt = movimento da cena; on_task(id) recebe o id da tarefa assíncrona do provedor
+        antes da espera (permite retomar após queda). Mock: data={"strategy": "kenburns"} e o render faz zoom simples."""
+
+    def resume(self, *, task_id: str, duration_seconds: float, out_path: str) -> ProviderResult:
+        """Retoma uma tarefa já criada (provedores assíncronos)."""
+        raise NotImplementedError
 
 
 class TTSProvider(Provider):

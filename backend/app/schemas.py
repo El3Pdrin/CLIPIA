@@ -404,6 +404,7 @@ class StoryScene(BaseModel):
     visual_prompt: str = Field(min_length=1, max_length=1500)
     duration_seconds: float = Field(ge=2, le=60)
     character_names: list[str] = Field(default_factory=list, max_length=6)
+    animate: bool = False  # "Animar com IA": cobrado por segundo animado; sem isso, zoom suave na imagem
 
 
 class StoryScript(BaseModel):

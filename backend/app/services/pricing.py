@@ -45,7 +45,7 @@ EDITABLE = {
     "PRICE_YT_STYLE_ANALYSIS": ("Análise de referência de estilo", "Estúdio YouTube", 0, 10_000),
     "PRICE_YT_VOICE_PER_MINUTE": ("Narração: por minuto", "Estúdio YouTube", 0, 10_000),
     "PRICE_YT_IMAGE_SCENE": ("Imagem por cena", "Estúdio YouTube", 0, 10_000),
-    "PRICE_YT_VIDEO_SCENE": ("Vídeo gerado por cena", "Estúdio YouTube", 0, 10_000),
+    "PRICE_ANIMATION_PER_SECOND": ("Animação com IA (por segundo animado)", "Vídeo 3D", 0, 1_000),
     "PRICE_YT_RENDER_PER_MINUTE": ("Renderização: por minuto", "Estúdio YouTube", 0, 10_000),
     "PRICE_YT_THUMBNAIL": ("Thumbnail", "Estúdio YouTube", 0, 10_000),
     "PRICE_YT_METADATA": ("Título, descrição e tags", "Estúdio YouTube", 0, 10_000),
@@ -253,6 +253,7 @@ def pricing_table() -> dict:
             "price_label": brl(value("CREDIT_BASE_PACK_PRICE_CENTS")),
         },
         "story": story_prices(),
+        "animation_per_second": value("PRICE_ANIMATION_PER_SECOND"),
         "edits": edit_prices() | {"full": -1},
         "clips": {"per_source_minute": value("PRICE_CLIPS_PER_SOURCE_MINUTE"), "minimum": value("PRICE_CLIPS_MINIMUM"),
                   "per_cut": value("PRICE_CLIPS_PER_CUT"), "captions_per_minute": value("PRICE_CLIPS_CAPTIONS_PER_MINUTE"),
@@ -262,6 +263,6 @@ def pricing_table() -> dict:
                       "translation_per_minute": value("PRICE_SUBTITLE_TRANSLATION_PER_MINUTE")},
         "youtube": {k.removeprefix("PRICE_YT_").lower(): value(k) for k in (
             "PRICE_YT_SCRIPT", "PRICE_YT_SCRIPT_TOOL", "PRICE_YT_IDEA_ANALYSIS", "PRICE_YT_STYLE_ANALYSIS", "PRICE_YT_VOICE_PER_MINUTE",
-            "PRICE_YT_IMAGE_SCENE", "PRICE_YT_VIDEO_SCENE", "PRICE_YT_RENDER_PER_MINUTE", "PRICE_YT_THUMBNAIL", "PRICE_YT_METADATA")},
+            "PRICE_YT_IMAGE_SCENE", "PRICE_YT_RENDER_PER_MINUTE", "PRICE_YT_THUMBNAIL", "PRICE_YT_METADATA")},
         "free_script_generations_per_project": value("FREE_SCRIPT_GENERATIONS_PER_PROJECT"),
     }

@@ -39,7 +39,7 @@ class MockAnimation(AnimationProvider):
     name = "mock-animation"
     is_mock = True
 
-    def animate(self, *, image_path, duration_seconds, aspect, out_path):
+    def animate(self, *, image_path, duration_seconds, aspect, out_path, prompt=None, seed=None, on_task=None):
         # Não gera animação de IA: o render aplica zoom simples (Ken Burns) na imagem.
         return ProviderResult(provider=self.name, is_mock=True, data={"strategy": "kenburns"})
 

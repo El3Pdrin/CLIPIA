@@ -155,7 +155,7 @@ class FakeAnimation:
     def configured(self):
         return True
 
-    def animate(self, *, image_path, duration_seconds, aspect, out_path):
+    def animate(self, *, image_path, duration_seconds, aspect, out_path, **kw):
         self.calls.append((duration_seconds, aspect))
         with open(out_path, "wb") as fh:
             fh.write(b"\x00\x00\x00\x18ftypmp42anim")

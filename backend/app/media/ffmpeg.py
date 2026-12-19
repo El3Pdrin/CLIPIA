@@ -178,8 +178,10 @@ def render_story(scenes: list[dict], out: str, aspect: str, work_dir: str, water
     for i, sc in enumerate(scenes):
         frames = max(1, int(sc["duration"] * fps))
         if sc.get("video"):
-            vf = f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps}"
-            visual = ["-stream_loop", "-1", "-i", sc["video"]]
+            # segmento da animação: o último quadro fica congelado até o fim da cena (sem reiniciar o clipe)
+            vf = (f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps},"
+                  f"tpad=stop_mode=clone:stop_duration={sc['duration']:.3f}")
+            visual = ["-i", sc["video"]]
         else:
             vf = (
                 f"scale={tw * 2}:{th * 2}:force_original_aspect_ratio=increase,crop={tw * 2}:{th * 2},"
@@ -274,8 +276,9 @@ def render_youtube(scenes: list[dict], out: str, *, aspect: str, height: int, fp
         frames = max(1, int(dur * fps))
         zoom = "min(zoom+0.0016,1.25)" if sc.get("transition") == "zoom" else "min(zoom+0.0006,1.10)"
         if sc.get("video"):
-            vf = f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps}"
-            inputs = ["-stream_loop", "-1", "-i", sc["video"]]
+            vf = (f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},fps={fps},"
+                  f"tpad=stop_mode=clone:stop_duration={dur:.3f}")
+            inputs = ["-i", sc["video"]]
         else:
             vf = (f"scale={tw * 2}:{th * 2}:force_original_aspect_ratio=increase,crop={tw * 2}:{th * 2},"
                   f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={tw}x{th}:fps={fps}")

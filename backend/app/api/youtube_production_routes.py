@@ -120,9 +120,10 @@ def production_quote(production_id: uuid.UUID, step: Literal["auto", "script", "
     elif step == "produce":
         cost, items = prod.produce_breakdown(db, p)
     elif step == "scene_image":
-        mt = (prod.get_scene(db, p, scene_id).meta or {}).get("media_type", "image") if scene_id else "image"
-        cost = prod._image_price(mt)
-        items = [{"item": "Nova imagem para 1 cena", "credits": cost}]
+        sc = prod.get_scene(db, p, scene_id) if scene_id else None
+        cost = prod._scene_price(p, sc) if sc else pricing.value("PRICE_YT_IMAGE_SCENE")
+        label = "Nova imagem e animação com IA para 1 cena" if sc and prod._is_video(sc) else "Nova imagem para 1 cena"
+        items = [{"item": label, "credits": cost}]
     else:
         key, label = {"script": ("PRICE_YT_SCRIPT", "Roteiro com IA"), "tool": ("PRICE_YT_SCRIPT_TOOL", "Ferramenta de roteiro"),
                       "thumbnail": ("PRICE_YT_THUMBNAIL", "Thumbnail"), "metadata": ("PRICE_YT_METADATA", "Títulos, descrição e tags")}[step]

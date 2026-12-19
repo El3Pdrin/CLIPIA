@@ -183,6 +183,14 @@ def discard_outputs(db: Session, job: GenerationJob) -> int:
             if field == "audio_asset_id":
                 meta.pop("audio_hash", None)
                 meta.pop("tts_key", None)
+        if meta.get("anim_job") == jid:
+            # animação nova deste job foi descartada: a cena volta à animação anterior (restaurada acima) e à chave dela
+            prev_key = meta.pop("anim_key_prev", None)
+            meta.pop("anim_job", None)
+            if prev_key:
+                meta["anim_key"] = prev_key
+            else:
+                meta.pop("anim_key", None)
         if sc.kind == "clip" and job.type == "clips_process" and sc.created_at and _aware(sc.created_at) >= _aware(job.started_at):
             db.delete(sc)  # cortes criados pelo processamento que falhou não podem ser renderizados de graça
             continue

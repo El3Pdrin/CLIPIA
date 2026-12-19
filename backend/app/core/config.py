@@ -53,7 +53,14 @@ class Settings(BaseSettings):
     GEMINI_USD_PER_MILLION_INPUT: float = 1.50  # texto/imagem de entrada (ai.google.dev pricing, 12/2026)
     GEMINI_USD_PER_MILLION_OUTPUT_TEXT: float = 7.50  # texto e raciocínio
     GEMINI_USD_PER_MILLION_OUTPUT_IMAGE: float = 30.0  # imagem de saída
-    ANIMATION_PROVIDER: str | None = None  # mock | none
+    ANIMATION_PROVIDER: str | None = None  # runway | mock | none
+    RUNWAY_API_KEY: str | None = None  # chave do portal de desenvolvedor da Runway (dev.runwayml.com)
+    RUNWAY_API_VERSION: str = "2024-11-06"  # cabeçalho X-Runway-Version
+    RUNWAY_VIDEO_MODEL: str = "gen4_turbo"  # 5 créditos Runway por segundo, 2 a 10 s
+    RUNWAY_CREDITS_PER_SECOND: float = 5  # só quando a tarefa não informa o custo
+    RUNWAY_USD_PER_CREDIT: float = 0.01
+    RUNWAY_TASK_TIMEOUT_SECONDS: int = 900  # espera máxima por segmento; tarefa em execução fica para ser retomada
+    ANIMATION_POLICY_REFUSALS_PER_DAY: int = 3  # recusas por conteúdo em 24 h que bloqueiam novas animações (0 = sem limite)
     TTS_PROVIDER: str | None = None  # polly | mock | none
     POLLY_ACCESS_KEY_ID: str | None = None  # usuário IAM exclusivo (somente polly:SynthesizeSpeech), separado do R2
     POLLY_SECRET_ACCESS_KEY: str | None = None
@@ -178,7 +185,8 @@ class Settings(BaseSettings):
     PRICE_YT_STYLE_ANALYSIS: int = 8
     PRICE_YT_VOICE_PER_MINUTE: int = 2
     PRICE_YT_IMAGE_SCENE: int = 4
-    PRICE_YT_VIDEO_SCENE: int = 30
+    PRICE_YT_VIDEO_SCENE: int = 30  # substituído por imagem + PRICE_ANIMATION_PER_SECOND (B4); mantido por compatibilidade
+    PRICE_ANIMATION_PER_SECOND: int = 6  # animação com IA (Gen-4 Turbo): por segundo animado, Vídeo 3D e Estúdio YouTube
     PRICE_YT_RENDER_PER_MINUTE: int = 5
     PRICE_YT_THUMBNAIL: int = 4
     PRICE_YT_METADATA: int = 3
@@ -277,8 +285,10 @@ class Settings(BaseSettings):
             errors.append("TTS_PROVIDER=polly exige POLLY_ACCESS_KEY_ID e POLLY_SECRET_ACCESS_KEY")
         if self.provider("image") == "gemini" and not self.GEMINI_API_KEY:
             errors.append("IMAGE_PROVIDER=gemini exige GEMINI_API_KEY")
+        if self.provider("animation") == "runway" and not self.RUNWAY_API_KEY:
+            errors.append("ANIMATION_PROVIDER=runway exige RUNWAY_API_KEY")
         if (self.provider("transcription") == "deepgram" or self.provider("tts") == "polly"
-                or self.provider("image") == "gemini") and self.USD_BRL_RATE <= 0:
+                or self.provider("image") == "gemini" or self.provider("animation") == "runway") and self.USD_BRL_RATE <= 0:
             errors.append("USD_BRL_RATE é obrigatório com provedores cobrados em dólar (custo real no relatório financeiro)")
         return errors
 

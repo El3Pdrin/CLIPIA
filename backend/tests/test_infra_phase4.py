@@ -1,6 +1,7 @@
 """FASE 4 (bloco A — infraestrutura): filas e entrega no Celery/Docker, armazenamento em produção, R2, limpeza de
 pastas de trabalho e de projetos excluídos, cortes preservados no reprocessamento, legenda por corte, duração mínima,
 animação usada no render e custo real dos provedores (inclusive em falhas)."""
+import math
 import os
 import time
 import uuid
@@ -285,7 +286,7 @@ def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch, tmp_
     anim = registry.get_animation()
     count = {"n": 0}
 
-    def animate(self, *, image_path, duration_seconds, aspect, out_path):
+    def animate(self, *, image_path, duration_seconds, aspect, out_path, **kw):
         count["n"] += 1
         Path(out_path).write_bytes(b"\x00\x00\x00\x18ftypmp42anim")
         return ProviderResult(provider="anim-teste", is_mock=True, cost_cents=3)
@@ -294,8 +295,13 @@ def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch, tmp_
     _, h = make_user(balance=500)
     pid, script = _story(client, h, 30)
     n = len(script["scenes"])
+    # "Animar com IA" marcado em todas as cenas (adicional por segundo animado)
+    body = {**script, "scenes": [{**s, "animate": True} for s in script["scenes"]]}
+    assert client.put(f"{API}/stories/projects/{pid}/script", json=body, headers=h).status_code == 200
     g = client.post(f"{API}/stories/projects/{pid}/generate", headers=h).json()
+    secs = sum(max(2, min(10, math.ceil(s["duration_seconds"]))) for s in script["scenes"])
     assert g["status"] == "succeeded" and count["n"] == n
+    assert g["cost_credits"] == 18 + 6 * secs
     scenes = [s for s in client.get(f"{API}/projects/{pid}", headers=h).json()["scenes"] if s["kind"] != "clip"]
     with SessionLocal() as db:
         vids = [db.get(VideoAsset, uuid.UUID(s["output_asset_id"])) for s in scenes]
@@ -311,7 +317,8 @@ def test_story_animation_is_stored_reused_and_rendered(client, monkeypatch, tmp_
                          {"image": "img2.png", "video": None, "duration": 5, "caption": None, "audio": None}],
                         "out.mp4", "9:16", str(tmp_path))
     first, second = runs[0], runs[1]
-    assert first[first.index("-stream_loop") + 3] == "anim.mp4" and "zoompan" not in first[first.index("-vf") + 1]
+    assert "-stream_loop" not in first and first[first.index("-i") + 1] == "anim.mp4"
+    assert "tpad=stop_mode=clone" in first[first.index("-vf") + 1] and "zoompan" not in first[first.index("-vf") + 1]
     assert first[first.index("-map") + 1] == "0:v:0" and "1:a:0" in first
     assert "img2.png" in second and "zoompan" in second[second.index("-vf") + 1]
 

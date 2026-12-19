@@ -36,7 +36,7 @@ function scriptFromProject(p: ProjectDetail): StoryScript | null {
   };
 }
 
-function GenerateBox({ projectId, onStarted }: { projectId: string; onStarted: (id: string) => void }) {
+function GenerateBox({ projectId, onStarted, unsaved }: { projectId: string; onStarted: (id: string) => void; unsaved?: boolean }) {
   const quote = useStoryQuote(projectId);
   const gen = useStoryGenerate(projectId);
   const [pending, setPending] = React.useState<{ q: Quote; key: string } | null>(null);
@@ -63,9 +63,16 @@ function GenerateBox({ projectId, onStarted }: { projectId: string; onStarted: (
       <h3 className="flex items-center gap-2 font-semibold">
         <Film className="size-4 text-brand-light" /> Gerar vídeo
       </h3>
-      <p className="text-sm text-fg-muted">Salve o roteiro antes de gerar. Imagens, animação e narração serão criadas para cada cena.</p>
+      <p className="text-sm text-fg-muted">
+        Salve o roteiro antes de gerar. Imagens e narração são criadas para cada cena; a animação com IA, só nas cenas marcadas.
+      </p>
+      {unsaved && (
+        <p className="text-sm text-amber-300" role="status">
+          Há alterações não salvas no roteiro (incluindo as cenas marcadas para animar). Salve para atualizar o orçamento.
+        </p>
+      )}
       {quote.error && <ErrorAlert error={quote.error} />}
-      <Button onClick={ask} loading={quote.isPending}>
+      <Button onClick={ask} loading={quote.isPending} disabled={unsaved}>
         <Coins /> Ver orçamento e gerar
       </Button>
       <ConfirmDialog
@@ -133,6 +140,7 @@ function RetryScript({ project }: { project: ProjectDetail }) {
 
 export function StoryView({ project }: { project: ProjectDetail }) {
   const [trackJob, setTrackJob] = React.useState<string | null>(null);
+  const [scriptDirty, setScriptDirty] = React.useState(false);
   const scriptLimit = usePricing().data?.free_script_generations_per_project;
   const jobs = [...project.jobs].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const activeJob = jobs.find((j) => isActiveJob(j.status));
@@ -168,9 +176,9 @@ export function StoryView({ project }: { project: ProjectDetail }) {
           </TabsList>
           <TabsContent value="roteiro">
             <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-              <ScriptEditor key={project.updated_at} projectId={project.id} script={script} readOnly={busy} />
+              <ScriptEditor key={project.updated_at} projectId={project.id} script={script} readOnly={busy} onDirtyChange={setScriptDirty} />
               <div className="flex flex-col gap-4">
-                {!busy && <GenerateBox projectId={project.id} onStarted={setTrackJob} />}
+                {!busy && <GenerateBox projectId={project.id} onStarted={setTrackJob} unsaved={scriptDirty} />}
                 <Card className="p-5 text-xs text-fg-muted">
                   Gerações de roteiro usadas: {project.script_generations}{scriptLimit != null ? ` de ${scriptLimit}` : ""}. Qualquer custo é exibido antes de confirmar.
                 </Card>

@@ -34,7 +34,7 @@ from app.models import (
     GenerationJob, User, VideoAsset, VideoCharacter, VideoProject, VideoScene, YoutubeChannel, YoutubeIdea, YoutubeTemplate,
 )
 from app.providers import registry
-from app.services import characters, pricing
+from app.services import animation, characters, pricing
 from app.services import youtube_styles as styles
 from app.services import youtube_templates as tpl
 from app.services.jobs import add_cost, add_log, create_job, set_stage
@@ -212,8 +212,20 @@ def _scene_count(duration: int) -> int:
     return max(3, min(MAX_SCENES, round(duration / SECONDS_PER_SCENE)))
 
 
-def _image_price(media_type: str) -> int:
-    return pricing.value("PRICE_YT_VIDEO_SCENE" if media_type == "video" else "PRICE_YT_IMAGE_SCENE")
+def _is_video(sc: VideoScene) -> bool:
+    return (sc.meta or {}).get("media_type") == "video"
+
+
+def _anim_seconds(project: VideoProject, sc: VideoScene) -> int:
+    """A cena dura até o fim da narração: anima pelo maior entre a duração e a fala estimada (até 10 s), para não
+    congelar o último quadro por muito tempo. Orçamento e cobrança usam este mesmo cálculo."""
+    rate = float(((project.settings or {}).get("brief") or {}).get("speech_rate") or 1.0)
+    return animation.seconds(max(float(sc.duration_seconds or SECONDS_PER_SCENE), _speech_seconds(sc, rate)))
+
+
+def _scene_price(project: VideoProject, sc: VideoScene) -> int:
+    """Imagem da cena; cena "vídeo" soma a animação com IA por segundo animado (mesmo preço do Vídeo 3D)."""
+    return pricing.value("PRICE_YT_IMAGE_SCENE") + (animation.price(_anim_seconds(project, sc)) if _is_video(sc) else 0)
 
 
 def _pending_images(scenes: list[VideoScene]) -> list[VideoScene]:
@@ -256,7 +268,11 @@ def produce_breakdown(db: Session, project: VideoProject) -> tuple[int, list[dic
     items = []
     imgs = _pending_images(scenes)
     if imgs:
-        items.append({"item": f"Elementos visuais ({len(imgs)} cena(s))", "credits": sum(_image_price((s.meta or {}).get("media_type", "image")) for s in imgs)})
+        items.append({"item": f"Elementos visuais ({len(imgs)} cena(s))", "credits": pricing.value("PRICE_YT_IMAGE_SCENE") * len(imgs)})
+        if vids := [s for s in imgs if _is_video(s)]:
+            secs = sum(_anim_seconds(project, s) for s in vids)
+            items.append({"item": f"Animação com IA ({len(vids)} cena(s), {secs}s animados)",
+                          "credits": sum(animation.price(_anim_seconds(project, s)) for s in vids)})
     aud = _pending_audio(scenes, brief)
     if aud:
         secs = sum(max(float(s.duration_seconds or 0), _speech_seconds(s)) for s in aud)  # áudio gerado: pelo texto
@@ -305,8 +321,9 @@ def _media_providers(db: Session) -> bool:
     return img.is_mock or tts.is_mock or (anim.configured() and anim.is_mock)
 
 
-def _assert_animation(db: Session) -> None:
+def _assert_animation(db: Session, user_id) -> None:
     """Cenas do tipo "vídeo" usam o mesmo provedor de animação do módulo Criar Vídeo 3D; sem ele, nada é cobrado."""
+    animation.assert_refusal_limit(db, user_id)
     registry.assert_enabled(db, "animation")
     anim = registry.get_animation()
     if not anim.configured():
@@ -740,7 +757,7 @@ def start_produce(db: Session, user: User, project: VideoProject, key: str):
     if _pending_audio(scenes_of(db, project), project.settings["brief"]):
         registry.assert_tts_language(project.settings["brief"].get("language", "pt-BR"))
     if any((s.meta or {}).get("media_type") == "video" for s in _pending_images(scenes_of(db, project))):
-        _assert_animation(db)
+        _assert_animation(db, user.id)
     cost, _ = produce_breakdown(db, project)
     return _job(db, user, project, "yt_produce", cost, {}, key, is_mock)
 
@@ -755,8 +772,8 @@ def start_scene_image(db: Session, user: User, project: VideoProject, sc: VideoS
     if not img.configured():
         raise ProviderNotConfigured(f"{getattr(img, 'label', img.name)} aguardando configuração")
     if (sc.meta or {}).get("media_type") == "video":
-        _assert_animation(db)
-    return _job(db, user, project, "yt_scene_image", _image_price((sc.meta or {}).get("media_type", "image")),
+        _assert_animation(db, user.id)
+    return _job(db, user, project, "yt_scene_image", _scene_price(project, sc),
                 {"scene_id": str(sc.id)}, key, img.is_mock)
 
 
@@ -787,36 +804,61 @@ def _visual_prompt(project: VideoProject, sc: VideoScene) -> str:
     return " | ".join(p for p in parts if p)[:3000]
 
 
+def _anim_key(db: Session, project: VideoProject, sc: VideoScene) -> str:
+    """Conteúdo da cena animada: mesmos dados de imagem e de movimento = mesmo segmento (reaproveitado após falha)."""
+    refs = sorted(str(r) for r in db.scalars(select(VideoCharacter.reference_asset_id).where(
+        VideoCharacter.user_id == project.user_id, VideoCharacter.id.in_([uuid.UUID(str(c)) for c in sc.character_ids or []]))))
+    return animation.content_key("yt_scene", _visual_prompt(project, sc), refs, project.settings.get("aspect", "16:9"),
+                                 registry.get_image().name, get_settings().GEMINI_IMAGE_MODEL, _anim_seconds(project, sc),
+                                 animation.motion_prompt(sc.visual_prompt or sc.title))
+
+
 def _gen_image(db: Session, job: GenerationJob, project: VideoProject, sc: VideoScene, work: str) -> None:
-    img = registry.get_image()
-    path = os.path.join(work, f"img_{sc.index}.png")
-    refs = characters.reference_paths(db, job.user_id, sc.character_ids, work)
-    r = img.generate_image(prompt=_visual_prompt(project, sc), aspect=project.settings.get("aspect", "16:9"), out_path=path,
-                           label=sc.title or f"Cena {sc.index + 1}", references=refs)
-    add_log(job, "images", f"Imagem da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live",
-            references=len(refs))
-    add_cost(job, r)
+    key = _anim_key(db, project, sc) if _is_video(sc) else None
+    hit = animation.reuse(db, job, sc, key, work) if key else None
+    if hit:  # segmento pago numa tentativa anterior que falhou: imagem de origem + animação, sem novo custo
+        path, r_mock = hit[0], False
+    else:
+        img = registry.get_image()
+        path = os.path.join(work, f"img_{sc.index}.png")
+        refs = characters.reference_paths(db, job.user_id, sc.character_ids, work)
+        r = img.generate_image(prompt=_visual_prompt(project, sc), aspect=project.settings.get("aspect", "16:9"), out_path=path,
+                               label=sc.title or f"Cena {sc.index + 1}", references=refs)
+        add_log(job, "images", f"Imagem da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live",
+                references=len(refs))
+        add_cost(job, r)
+        r_mock = r.is_mock
     a = _store(db, job.user_id, project, path, f"users/{job.user_id}/projects/{project.id}/images/{sc.id}-{job.id}.png",
-               "image/png", "image", scene_id=sc.id, is_mock=r.is_mock)
+               "image/png", "image", scene_id=sc.id, is_mock=r_mock)
     sc.image_asset_id = a.id
     sc.output_asset_id = None
-    if (sc.meta or {}).get("media_type") == "video":
-        _animate(db, job, project, sc, path, work)
+    if _is_video(sc):
+        _animate(db, job, project, sc, path, work, key, hit[1] if hit else None)
     sc.dirty = sorted((set(sc.dirty or []) - {"scene_image"}) | ({"render"} if has_render(db, project) else set()))
 
 
-def _animate(db: Session, job: GenerationJob, project: VideoProject, sc: VideoScene, image_path: str, work: str) -> None:
-    """Integração com Criar Vídeo 3D: anima a imagem da cena com o mesmo adaptador de animação do módulo 3D.
-    O clipe vira a mídia da cena na timeline e é sincronizado com a narração no render."""
+def _animate(db: Session, job: GenerationJob, project: VideoProject, sc: VideoScene, image_path: str, work: str,
+             key: str, cached: str | None = None) -> None:
+    """Integração com Criar Vídeo 3D: anima a imagem da cena com o mesmo provedor e preço do módulo 3D.
+    O clipe vira a mídia da cena na timeline; no render, o último quadro fica congelado até o fim da narração."""
     anim = registry.get_animation()
     out = os.path.join(work, f"anim_{sc.index}.mp4")
-    r = anim.animate(image_path=image_path, duration_seconds=float(sc.duration_seconds or SECONDS_PER_SCENE),
-                     aspect=project.settings.get("aspect", "16:9"), out_path=out)
-    add_log(job, "animation", f"Animação 3D da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
-    job.provider_cost_cents += r.cost_cents
+    secs = _anim_seconds(project, sc)
+    if cached:
+        shutil.copyfile(cached, out)
+        is_mock = False
+    else:
+        r = animation.animate(db, job, sc, key=key, image_path=image_path, secs=secs,
+                              aspect=project.settings.get("aspect", "16:9"), prompt=animation.motion_prompt(sc.visual_prompt or sc.title),
+                              out_path=out)
+        add_log(job, "animation", f"Animação 3D da cena {sc.index + 1}", provider=r.provider, mode="mock" if r.is_mock else "live")
+        if anim.is_mock:
+            add_cost(job, r)
+        is_mock = r.is_mock
     if os.path.exists(out) and os.path.getsize(out) > 0:
         a = _store(db, job.user_id, project, out, f"users/{job.user_id}/projects/{project.id}/animations/{sc.id}-{job.id}.mp4",
-                   "video/mp4", "scene_video", scene_id=sc.id, is_mock=r.is_mock, meta={"role": "animation", "source": "video_3d"})
+                   "video/mp4", "scene_video", scene_id=sc.id, is_mock=is_mock, duration_seconds=secs,
+                   meta={"role": "animation", "source": "video_3d"})
         sc.output_asset_id = a.id
     # Provedor de demonstração não gera MP4: o render aplica movimento de câmera sobre a imagem.
 
@@ -874,7 +916,7 @@ def _render(db: Session, job: GenerationJob, project: VideoProject, scenes: list
         if (sc.meta or {}).get("media_type") == "video" and sc.output_asset_id:
             va = db.get(VideoAsset, sc.output_asset_id)
             if va is not None and va.kind == "scene_video":
-                item["video"] = os.path.join(work, f"anim_in_{sc.index}.mp4")  # clipe 3D em loop pela duração da narração
+                item["video"] = os.path.join(work, f"anim_in_{sc.index}.mp4")  # clipe 3D; último quadro congelado até o fim da narração
                 storage.get_file(va.storage_key, item["video"])
         items.append(item)
     ident = brief.get("identity") or {}

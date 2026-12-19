@@ -94,11 +94,13 @@ def story_cost_cents(model: dict, *, duration_seconds: int, scenes: int, with_au
     return base * float(model.get("retry_factor") or 1.0)
 
 
-def story_estimate(*, duration_seconds: int, scenes: int) -> dict:
+def story_estimate(*, duration_seconds: int, scenes: int, include_animation: bool = True) -> dict:
     """Orçamento do AI Video 3D. mode='variable' usa o custo real configurado; 'table' usa a tabela fixa (pendente)."""
     model = selected_story_model()
     table = pricing.story_cost(duration_seconds)
     if model:
+        if not include_animation:  # Vídeo 3D: animação cobrada como adicional por segundo das cenas marcadas
+            model = {**model, "animation_second_cents": 0}
         cost = story_cost_cents(model, duration_seconds=duration_seconds, scenes=scenes)
         cr = credits_for_cost(cost)
         if cr > 0:
