@@ -1,13 +1,14 @@
 # API
 
 Base: `http://localhost:8000/api/v1` · OpenAPI interativo: `/docs` (Swagger) e `/openapi.json` — desativados em produção (reative com `DOCS_ENABLED=true`).
-Deploy e variáveis de produção: `docs/DEPLOY.md`.
-Schemas completos: `backend/app/schemas.py`.
+Deploy e variáveis de produção: [DEPLOY.md](DEPLOY.md). **Lista completa e atualizada de todas as rotas (233), gerada do código:** [ENDPOINTS.md](ENDPOINTS.md).
+Schemas completos: `backend/app/schemas.py`. Este documento descreve contratos e regras; quando houver divergência, vale o código e o `/openapi.json`.
 
 ## Autenticação
-- JWT HS256 enviado em cookie `httpOnly` `access_token` (SameSite=Lax) **ou** `Authorization: Bearer <token>`.
+- JWT HS256 enviado em cookie `httpOnly` `access_token` (SameSite=Lax) **ou** `Authorization: Bearer <token>`. Logout, troca e redefinição de senha revogam as sessões (claim `tv` = `users.token_version`).
 - O frontend usa `fetch(..., { credentials: "include" })`. Nenhuma chave de provedor chega ao navegador.
-- Erros: `{"detail": "mensagem"}` ou `{"detail": [...]}` (422). Códigos: 400, 401, 402 (sem saldo), 403, 404, 409 (conflito/idempotência), 422, 429 (rate limit), 503 (provedor aguardando configuração).
+- Erros de domínio: `{"detail": "mensagem", "code": "codigo_estavel", ...extras}` (`backend/app/main.py`, `backend/app/core/errors.py`); validação: `{"detail": [...]}` (422). Códigos HTTP: 400, 401, 402 (`insufficient_credits`, com `required` e `balance`), 403 (`forbidden`, `plan_required`), 404, 409 (`conflict`, `project_busy`), 422 (`user_input_error` e validação), 429 (rate limit), 502 (falha técnica de provedor — mensagem genérica; o job é reembolsado), 503 (`provider_not_configured`: provedor aguardando configuração ou desligado pelo admin; nada é cobrado).
+- Use o campo `code` (não o texto) para tratar erros no cliente.
 - Rotas que criam cobranças/pagamentos aceitam header `Idempotency-Key` (string ≤100). Mesma chave → mesma resposta, nunca dupla cobrança.
 
 ## Endpoints
@@ -22,7 +23,9 @@ Schemas completos: `backend/app/schemas.py`.
 ### Auth
 | Método | Rota | Corpo → Resposta |
 |---|---|---|
-| POST | `/auth/register` | `RegisterIn{email,password,name,accept_terms}` → `AuthOut{user:MeOut,access_token}` (seta cookie) |
+| POST | `/auth/register` | `RegisterIn{email,password,name,accept_terms}` → `AuthOut{user:MeOut}` (o token vai **só** no cookie httpOnly, nunca no corpo) |
+| POST | `/auth/email/verify` | `{token}` → confirma o e-mail e libera os créditos de boas-vindas (uma vez por e-mail) |
+| POST | `/auth/email/resend` | reenvia o e-mail de confirmação (limite de 3 por hora) |
 | POST | `/auth/login` | `LoginIn` → `AuthOut` |
 | POST | `/auth/logout` | → 204 |
 | GET | `/auth/me` | → `MeOut{id,email,role,is_blocked,created_at,profile{name,avatar_url,locale},balance,reserved,unread_notifications}` |
@@ -39,28 +42,36 @@ Schemas completos: `backend/app/schemas.py`.
 | GET | `/credits/packages` | `PackageOut[]` `{id,name,credits,price_cents,price_label,price_per_credit_cents}` |
 | GET | `/credits/pricing` | `PricingOut` tabela de consumo |
 
-### Pagamentos
-| POST | `/payments/checkout` | `{package_id, method:"pix"|"card"}` + `Idempotency-Key` → `PaymentOut` (`checkout_url` p/ cartão, `pix_qr_code(_base64)` p/ Pix) |
+### Pagamentos (gateway principal: Asaas)
+| Método | Rota | Descrição |
 |---|---|---|
+| POST | `/payments/checkout` | `CheckoutIn{package_id, method: "pix"\|"card"\|"boleto", cpf_cnpj?}` + `Idempotency-Key` → `PaymentOut` (`pix_qr_code`/`pix_qr_code_base64` no Pix; `checkout_url` para cartão; `bank_slip_url` e `due_date` no boleto). `cpf_cnpj` só no primeiro pagamento (enviado ao Asaas, não armazenado). Pacotes exigem assinatura ativa ou em atraso (`ADDON_REQUIRES_SUBSCRIPTION`) |
+| GET | `/payments/billing-profile` | indica se o cadastro de cobrança (cliente no gateway) já existe |
 | GET | `/payments` | `PaymentOut[]` |
-| GET | `/payments/{id}` | `PaymentOut` (consulta o provedor se pendente) |
-| POST | `/payments/{id}/mock-approve` | só `PAYMENT_PROVIDER=mock`: simula aprovação → `PaymentOut` |
-| POST | `/payments/webhook/mercadopago` | público; valida `x-signature`, consulta a API do MP (nunca confia no payload), idempotente. Tópicos: `payment`, `subscription_preapproval`, `subscription_authorized_payment` |
+| GET | `/payments/{id}` | `PaymentOut` (reconsulta o gateway se pendente) |
+| POST | `/payments/{id}/mock-approve` | somente pagamento de teste (provedor `mock` ou Asaas Sandbox); 404 em produção |
+| POST | `/payments/webhook/asaas` | público; header `asaas-access-token` = `ASAAS_WEBHOOK_TOKEN`; dedupe pelo id do evento; status sempre reconsultado na API do Asaas; 503 em falha temporária (o Asaas reenvia) |
+| POST | `/payments/webhook/mercadopago` | **legado**; valida `x-signature`; pagamentos antigos do Mercado Pago ficam somente leitura |
+
+Créditos só entram após confirmação válida do gateway (nunca pelo retorno à página de sucesso). Detalhes: [FINANCEIRO.md](FINANCEIRO.md).
 
 ### Assinatura (uma por usuário)
-| GET | `/subscriptions/plans` | público → `PlanOut[]` `{id,name,monthly_credits,price_cents,price_label,price_per_credit_cents,features}` |
+| Método | Rota | Descrição |
 |---|---|---|
-| GET | `/subscriptions/me` | `{subscription: SubscriptionOut \| null}` (consulta o provedor enquanto `pending`) |
-| POST | `/subscriptions` | `{plan_id}` → cria checkout recorrente (`checkout_url` = init_point do MP). 409 se já houver assinatura ativa; mesmo plano pendente = idempotente |
-| POST | `/subscriptions/cancel` | interrompe cobranças no provedor; mantém o plano até `current_period_end` (`cancel_at_period_end=true`) |
-| POST | `/subscriptions/mock-charge` | só `PAYMENT_PROVIDER=mock`: simula confirmação + uma cobrança mensal aprovada |
+| GET | `/subscriptions/plans` | público → planos ativos com preço mensal/anual, desconto, créditos, benefícios e `pending` (em breve) |
+| GET | `/subscriptions/free-plan` | público → plano gratuito |
+| GET | `/subscriptions/me` | `{subscription \| null}` (reconsulta o gateway enquanto `pending`) |
+| POST | `/subscriptions` | `SubscribeIn{plan_id, billing_cycle: "monthly"\|"annual", method, cpf_cnpj?}` + `Idempotency-Key` → cria a assinatura no Asaas e devolve o link/QR da primeira cobrança |
+| POST | `/subscriptions/change-plan` | `ChangePlanIn{plan_id}` + `Idempotency-Key` → downgrade (ou mesmo valor) agendado para a próxima cobrança |
+| GET | `/subscriptions/upgrade-quote?plan_id=` | valor proporcional do upgrade (mínimo `UPGRADE_MIN_CHARGE_CENTS`) e créditos proporcionais |
+| POST | `/subscriptions/upgrade` | `UpgradeIn{plan_id, method, cpf_cnpj?}` + `Idempotency-Key` → cobrança avulsa da diferença; créditos após confirmação; um upgrade pendente por assinatura |
+| POST | `/subscriptions/cancel` | cancela no gateway e mantém o plano até `current_period_end` |
+| POST | `/subscriptions/mock-charge` | somente teste (mock ou Sandbox); 404 em produção |
+| GET | `/access` | ferramentas liberadas pelo plano e estado de pagamento (`ok`/`grace`/`blocked`); só restringe com `PLAN_ACCESS_ENFORCED=1` |
 
-- Status: `pending` → `active` (preapproval `authorized`) · `past_due` (cobrança recusada/`paused`) · `canceled`.
-- Cada cobrança aprovada (`/authorized_payments/{id}`) vira um `Payment` (`method="subscription"`, `idempotency_key="subcharge:{id}"`) e credita `monthly_credits` **uma única vez**; valor divergente do plano não credita (auditado); estorno debita os créditos daquela cobrança.
-- Créditos da assinatura entram na carteira única e **não expiram**, inclusive após o cancelamento.
-- Planos: `PLANS_JSON` (env). Pacotes avulsos: `PACKAGES_JSON`.
-- **Depende de credenciais**: `PAYMENT_PROVIDER=mercadopago`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`, `API_PUBLIC_URL`/`FRONTEND_URL` públicos e, no painel do Mercado Pago, webhooks dos tópicos *Pagamentos*, *Planos e assinaturas* (`subscription_preapproval`, `subscription_authorized_payment`) apontando para `/api/v1/payments/webhook/mercadopago`. Sem credenciais o modo `mock` só gera transações marcadas como teste. A integração real não foi exercitada contra o Mercado Pago.
-- Migration: `0004` (`subscriptions`, `payments.subscription_id`).
+- Ciclos mensal ou anual (15% de desconto nos planos padrão); no anual os créditos entram 1/12 por mês.
+- Créditos de assinatura acumulam e, com as configurações padrão, não expiram.
+- Planos: `PLANS_JSON`; pacotes: `PACKAGES_JSON`; ambos editáveis em `/admin/precos`. Migrations `0004`, `0014`–`0018`.
 
 ### Projetos e jobs
 | GET | `/projects?type=clips|stories|youtube&status=processing|completed|failed|draft&published&youtube=published|scheduled|unpublished&has_script&limit&offset` | `{items,total}`; cada item traz também `thumbnail_url, duration_seconds, channel, credits_used, files, youtube_status, community_published` |
@@ -87,13 +98,14 @@ Schemas completos: `backend/app/schemas.py`.
 ### AI Stories
 | POST | `/stories/projects/{id}/script` | `StoryScriptIn` → `JobOut` (gera roteiro via LLM; gratuito até o limite por projeto) |
 |---|---|---|
-| PUT | `/stories/projects/{id}/script` | `StoryScriptUpdateIn{title,logline,scenes[]}` → `ProjectDetailOut` (grátis) |
+| PUT | `/stories/projects/{id}/script` | `StoryScriptUpdateIn{title,logline,scenes[]}` → `ProjectDetailOut` (grátis). Cada cena aceita `animate: bool` ("Animar com IA") |
 | POST | `/stories/projects/{id}/quote` | → `QuoteOut` |
-| POST | `/stories/projects/{id}/generate` | + `Idempotency-Key` → `JobOut` (custo integral pela duração) |
+| POST | `/stories/projects/{id}/generate` | + `Idempotency-Key` → `JobOut`. Custo = preço base pela duração + `PRICE_ANIMATION_PER_SECOND` × segundos animados das cenas com `animate: true` (2–10 s por cena) |
 | POST | `/stories/projects/{id}/edits` | `StoryEditIn{edit_type,scene_id?,payload,dry_run}` → `EditQuoteOut` se dry_run, senão `JobOut` |
 
 ### Personagens
 `GET/POST /characters`, `GET/PATCH/DELETE /characters/{id}` — `CharacterIn{name,description,visual_traits,voice}`.
+`POST /characters/{id}/reference` (multipart `file`, imagem até 10 MB, redimensionada para 1536 px) e `DELETE /characters/{id}/reference`: foto de referência usada na geração de imagens (até 4 personagens por cena). A imagem antiga só é apagada depois que a nova é salva.
 
 ### Notificações
 `GET /notifications?limit&offset&unread_only&category` → `{items,total,unread}` (cada item traz `category`) · `POST /notifications/{id}/read` · `POST /notifications/read-all`.
@@ -128,6 +140,8 @@ Schemas completos: `backend/app/schemas.py`.
 | POST | `/admin/reports/resolve` | `{target_type,target_id,action:"remove"\|"dismiss",reason,block_author}` → encerra todas as denúncias abertas do conteúdo; `remove` oculta o conteúdo, avisa o autor (notificação `moderation`) e, opcionalmente, bloqueia a conta. Auditado |
 | POST | `/admin/community/posts/{id}/restore` | `{reason}` restaura publicação removida (comentários/mensagens removidos não voltam) |
 | GET | `/admin/subscriptions?status=` | assinaturas com usuário |
+| GET | `/admin/reconciliation/manual` · POST `/admin/reconciliation/{kind}/{id}/retry` · `/admin/reconciliation/{kind}/{id}/resolve` | fila de revisão manual da reconciliação de pagamentos (após 8 tentativas automáticas) |
+| GET | `/admin/monitoring/billing` | saúde do worker de cobrança (heartbeat, última rodada de reconciliação, Redis) |
 | GET | `/admin/pricing` | custos editáveis (`values[{key,label,group,min,max,default,value,overridden}]`), `packages`, `plans` |
 | PUT | `/admin/pricing` | `{values?:{CHAVE:int\|null}, packages?, plans?, reset_packages?, reset_plans?, reason}` — `null`/reset volta ao padrão do ambiente. Vale para novas cobranças (cache de até 15 s em outras instâncias); auditado com antes/depois. Tabela `app_settings` (migration `0005`) |
 
@@ -169,11 +183,7 @@ Schemas completos: `backend/app/schemas.py`.
 - IP do cliente (rate limit/auditoria): `X-Forwarded-For` só é considerado com `TRUSTED_PROXY_HOPS > 0`.
 
 ## Tarefas agendadas (Celery beat)
-| Tarefa | Ação |
-|---|---|
-| `jobs.reap` (a cada 15 min) | marca jobs travados como falhos e libera créditos reservados |
-| `chat.cleanup_attachments` (1 h) | remove anexos de chat enviados e não usados em 24 h (storage + banco) |
-| `subscriptions.expire` (1 h) | cancela assinaturas com `cancel_at_period_end` cujo período terminou |
+Lista completa (filas, frequências e responsabilidades) em [ARQUITETURA.md](ARQUITETURA.md#3-jobs-filas-e-tarefas-agendadas): `jobs.reap`, `chat.cleanup_attachments`, `maintenance.cleanup_storage`, `subscriptions.expire`, `credits.lots_tick`, `payments.reconcile`, `billing.heartbeat`, `youtube.sync_channels`, `youtube.process_publications`, `youtube.sync_analytics`, `youtube.batch_tick`.
 
 ### Estúdio YouTube (`/youtube`) — autenticado, dados apenas do próprio usuário
 | Método | Rota | Descrição |
@@ -198,7 +208,7 @@ Schemas completos: `backend/app/schemas.py`.
 | POST | `/youtube/templates/{id}/default` | `{channel_id?}`: padrão geral ou padrão de um canal |
 | PUT | `/youtube/templates/{id}/channels` | substitui os canais associados (apenas canais do próprio usuário) |
 | POST | `/youtube/templates/assets?slot=logo\|watermark` | upload de imagem de identidade (PNG/JPG/WEBP até 5 MB, reprocessada) |
-| GET | `/youtube/styles` | biblioteca com 18 estilos (configuração completa de produção) + estilos personalizados do usuário e custo da análise || POST | `/youtube/styles/custom` | multipart `files` (1 vídeo ou 1–6 imagens), `name`, `notes`: guarda quadros da referência e paleta medida; status `pending` || GET/PATCH/DELETE | `/youtube/styles/custom/{id}` | detalhe / renomear e ajustar `config` (validada) / excluir (remove dos moldes) || GET | `/youtube/styles/custom/{id}/analysis/quote` | custo da análise e saldo || POST | `/youtube/styles/custom/{id}/analyze` | job `yt_style_analysis` (Idempotency-Key), cobrado da carteira (`PRICE_YT_STYLE_ANALYSIS`), reembolso em falha técnica || POST | `/youtube/styles/{key}/apply` | `{template_id, merge}`: aplica estilo embutido ou `custom:<id>` a um molde |
+| GET | `/youtube/styles` | biblioteca com 18 estilos (configuração completa de produção) + estilos personalizados do usuário e custo da análise |
 | GET/POST | `/youtube/productions` | lista / cria produção (`mode` automatic\|assisted\|custom, canal, molde, estilo, ideia/tema, duração, idioma, voz, parâmetros); o briefing fica congelado no projeto |
 | GET | `/youtube/productions/estimate?duration_seconds=` | custo estimado por etapa (roteiro, imagens, narração, render, thumbnail, metadados) |
 | GET/DELETE | `/youtube/productions/{id}` | detalhe completo (cenas, render, thumbnails, metadados, SEO, capítulos, job em andamento) / excluir |

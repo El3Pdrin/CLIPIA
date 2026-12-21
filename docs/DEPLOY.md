@@ -100,13 +100,23 @@ Sem credenciais, o recurso fica **indisponível**: a API responde 503 com uma me
 | Narração (Estúdio YouTube, Vídeo 3D) | `TTS_PROVIDER=polly`, `POLLY_ACCESS_KEY_ID`, `POLLY_SECRET_ACCESS_KEY` (usuário IAM exclusivo, só `polly:SynthesizeSpeech`), `POLLY_REGION=us-east-1`, `USD_BRL_RATE` (tarifa em `POLLY_USD_PER_MILLION_CHARS`) | narração indisponível, sem cobrança |
 | Imagens (cenas, thumbnails, Vídeo 3D) | `IMAGE_PROVIDER=gemini`, `GEMINI_API_KEY` (projeto com faturamento ativo), `GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1`, `GEMINI_IMAGE_SIZE=1K`, `USD_BRL_RATE` | imagens indisponíveis, sem cobrança |
 | Animação com IA (cenas marcadas no Vídeo 3D, cenas "vídeo" do Estúdio YouTube) | `ANIMATION_PROVIDER=runway`, `RUNWAY_API_KEY` (portal de desenvolvedor da Runway), `RUNWAY_VIDEO_MODEL=gen4_turbo`, `USD_BRL_RATE` | cenas animadas indisponíveis, sem cobrança; cenas sem animação seguem com zoom suave |
-| Pagamentos (pacotes, Pix, cartão, assinatura) | `PAYMENT_PROVIDER=mercadopago`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` | compras e assinaturas indisponíveis |
+| Pagamentos (pacotes, Pix, boleto, cartão, assinaturas, upgrade) | `PAYMENT_PROVIDER=asaas`, `ASAAS_API_KEY`, `ASAAS_API_URL`, `ASAAS_ENV`, `ASAAS_WEBHOOK_TOKEN`, `ASAAS_ALLOW_PRODUCTION` (produção), `ASAAS_AUTO_REFUND` | compras e assinaturas indisponíveis |
+| Pagamentos legados (Mercado Pago) | `PAYMENT_PROVIDER=mercadopago`, `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` | substituído pelo Asaas; mantido só por compatibilidade |
 | Estúdio YouTube: Caçador de Ideias | `YOUTUBE_API_KEY` (chave de API restrita à YouTube Data API v3); opcionais `YOUTUBE_DAILY_QUOTA`, `YOUTUBE_SEARCHES_PER_USER_DAY`, `YOUTUBE_SEARCH_CACHE_SECONDS` | pesquisa indisponível (ideias salvas continuam) |
 | Estúdio YouTube: conectar canais | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY` (pacote `cryptography`) | conexão de canais indisponível |
 | Importação por link (YouTube / clipes da Twitch) | `MEDIA_IMPORT_PROVIDER=ytdlp` (pacote `yt-dlp`, já no `requirements.txt`); opcional `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET` | opção indisponível (upload pelo computador continua funcionando) |
 | Storage em nuvem | `STORAGE_PROVIDER=r2`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | usa o volume local `storage` |
 
-### Mercado Pago
+### Asaas (gateway principal)
+1. **Sandbox primeiro.** Use `ASAAS_ENV=sandbox`, `ASAAS_API_URL=https://api-sandbox.asaas.com/v3` e a chave da conta Sandbox. A API não sobe se a chave e o ambiente não combinarem (`config.asaas_errors`).
+2. Gere um token de webhook **exclusivo** (32 a 255 caracteres, diferente da chave da API) em `ASAAS_WEBHOOK_TOKEN`.
+3. No painel do Asaas, configure o webhook apontando para `https://api.seudominio.com.br/api/v1/payments/webhook/asaas`, com o mesmo token de autenticação, para os eventos de cobrança (`PAYMENT_*`) e de assinatura (`SUBSCRIPTION_*`).
+4. O status de cada cobrança é **sempre reconsultado na API do Asaas**; o conteúdo do webhook não libera créditos. Eventos são deduplicados e o worker `billing` reconcilia pendências a cada 30 min.
+5. **Produção** só com autorização explícita: `ASAAS_ENV=production`, `ASAAS_API_URL=https://api.asaas.com/v3`, chave de produção e `ASAAS_ALLOW_PRODUCTION=true`. Com `ENV=production`, Sandbox e `PAYMENT_PROVIDER=mock` são recusados.
+6. Detalhes do fluxo, estornos e reconciliação: [FINANCEIRO.md](FINANCEIRO.md). Homologação no Sandbox real: **pendente**.
+
+### Mercado Pago (legado)
+Substituído pelo Asaas; o código e o webhook continuam disponíveis só por compatibilidade com pagamentos antigos.
 1. Em Suas integrações → aplicação → Credenciais de produção, copie o Access Token para `MERCADOPAGO_ACCESS_TOKEN`.
 2. Em Webhooks → Configurar notificações:
    - URL: `https://api.seudominio.com.br/api/v1/payments/webhook/mercadopago`.
@@ -197,5 +207,6 @@ cd frontend && npm ci && npx tsc --noEmit && npx eslint . && npm run build
 - [ ] O log da API não mostra avisos de provedor mock.
 - [ ] Cadastro, login e logout funcionam via HTTPS. O cookie `access_token` tem as flags `Secure` e `HttpOnly`.
 - [ ] O primeiro administrador foi promovido diretamente no banco: `UPDATE users SET role='admin' WHERE email='...';`.
-- [ ] Uma compra real de baixo valor credita a carteira uma única vez, e o webhook aparece em `/admin/pagamentos`.
+- [ ] Uma compra real de baixo valor (somente após autorização) credita a carteira uma única vez, e o webhook do Asaas aparece em `/admin/pagamentos`.
+- [ ] `/admin/financeiro` mostra o worker de cobrança ativo (heartbeat recente) e a reconciliação rodando.
 - [ ] O bate-papo conecta pelo WebSocket através do proxy.
