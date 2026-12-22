@@ -57,15 +57,15 @@ function Stat({ icon: Icon, label, value, hint, tone }: {
   tone?: "warn";
 }) {
   return (
-    <div className="rounded-2xl border border-line bg-card p-4">
+    <div className="rounded-2xl border border-line-soft bg-card p-5">
       <div className="flex items-center gap-2 text-xs font-medium text-fg-muted">
-        <Icon className={cn("size-4", tone === "warn" ? "text-amber-400" : "text-brand-light")} />
+        <Icon className={cn("size-4", tone === "warn" ? "text-amber-400" : "text-fg-subtle")} />
         {label}
       </div>
       {value === undefined ? (
         <Skeleton className="mt-2 h-8 w-16" />
       ) : (
-        <p className="mt-1.5 text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
+        <p className="mt-2 text-[28px] leading-none font-semibold tabular-nums tracking-tight">{value}</p>
       )}
       {hint && <p className="mt-0.5 text-[11px] text-fg-muted">{hint}</p>}
     </div>
@@ -82,7 +82,7 @@ function Panel({ icon: Icon, title, empty, children, count }: {
   return (
     <section className="flex flex-col rounded-2xl border border-line bg-card">
       <h2 className="flex items-center gap-2 border-b border-line px-4 py-3 text-sm font-semibold">
-        <Icon className="size-4 text-brand-light" />
+        <Icon className="size-4 text-fg-muted" />
         {title}
       </h2>
       <div className="flex-1 p-2">
@@ -142,7 +142,7 @@ export default function YoutubeOverviewPage() {
     <div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Estúdio YouTube</h1>
+          <h1 className="page-title">Estúdio YouTube</h1>
           <p className="mt-1 max-w-2xl text-sm text-fg-muted">
             Gerencie seus canais, encontre ideias e produza vídeos com inteligência artificial.
           </p>
@@ -160,7 +160,7 @@ export default function YoutubeOverviewPage() {
       {q.error && <ErrorAlert error={q.error} className="mt-6" />}
 
       {s && s.channels_connected === 0 && (
-        <section className="mt-6 flex flex-col gap-4 rounded-2xl border border-brand/40 bg-brand/10 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <section className="mt-6 flex flex-col gap-4 rounded-2xl border border-brand/30 bg-card-2 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="flex items-center gap-2 font-semibold"><Tv className="size-4 text-brand-light" /> Conecte seu canal do YouTube</h2>
             <p className="mt-1 max-w-2xl text-sm text-fg-muted">
@@ -188,12 +188,12 @@ export default function YoutubeOverviewPage() {
       </div>
 
       <section className="mt-8" aria-labelledby="atalhos">
-        <h2 id="atalhos" className="text-sm font-semibold text-fg-muted">Atalhos</h2>
+        <h2 id="atalhos" className="section-title">Atalhos</h2>
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {SHORTCUTS.map((a) => (
             <Link key={a.label} href={a.href}
-              className="flex flex-col items-start gap-3 rounded-2xl border border-line bg-card p-4 transition-colors hover:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
-              <a.icon className="size-5 text-brand-light" />
+              className="lift group flex flex-col items-start gap-3 rounded-2xl border border-line bg-card p-4 transition-colors hover:border-[#3a3a3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+              <span className="flex size-10 items-center justify-center rounded-[10px] bg-card-2 text-brand transition-colors group-hover:bg-brand group-hover:text-on-brand"><a.icon className="size-5" /></span>
               <span className="text-sm font-medium">{a.label}</span>
               <span className="text-[11px] text-fg-muted">{a.hint}</span>
             </Link>

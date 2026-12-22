@@ -8,7 +8,7 @@ export function Progress({ value = 0, className }: { value?: number; className?:
   return (
     <ProgressPrimitive.Root value={v} className={cn("relative h-2 w-full overflow-hidden rounded-full bg-line", className)}>
       <ProgressPrimitive.Indicator
-        className="h-full bg-gradient-to-r from-brand to-brand-2 transition-all duration-700 ease-[var(--ease-out-soft)]"
+        className="h-full rounded-full bg-brand transition-all duration-700 ease-[var(--ease-out-soft)]"
         style={{ width: `${v}%` }}
       />
     </ProgressPrimitive.Root>

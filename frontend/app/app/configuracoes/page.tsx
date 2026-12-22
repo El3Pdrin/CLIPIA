@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { LogOut } from "lucide-react";
+import { PreferencesForm } from "@/components/onboarding/preferences-form";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -154,6 +155,15 @@ export default function SettingsPage() {
             <CardTitle>Perfil</CardTitle>
           </CardHeader>
           <CardContent>{me ? <ProfileForm me={me} /> : <Skeleton className="h-48" />}</CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Preferências de criação</CardTitle>
+            <CardDescription>O que você contou sobre seus objetivos. Atualize quando quiser.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <PreferencesForm />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader>

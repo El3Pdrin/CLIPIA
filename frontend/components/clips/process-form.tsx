@@ -57,9 +57,9 @@ export function ClipsProcessForm({ projectId, onStarted }: { projectId: string; 
     }
   };
   return (
-    <Card className="p-6">
-      <h2 className="text-lg font-semibold">2. Opções dos clips</h2>
-      <form onSubmit={onSubmit} noValidate className="mt-4 grid gap-4 sm:grid-cols-2">
+    <Card className="p-5 sm:p-8">
+      <h2 className="section-title">2. Opções dos clips</h2>
+      <form onSubmit={onSubmit} noValidate className="mt-6 grid gap-x-4 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
         <div className="flex flex-col gap-2">
           <Label htmlFor="clip_count">Quantidade de clips</Label>
           <Input id="clip_count" type="number" min={1} max={20} {...register("clip_count", { valueAsNumber: true })} />
@@ -99,12 +99,12 @@ export function ClipsProcessForm({ projectId, onStarted }: { projectId: string; 
             <option value="es">Espanhol</option>
           </NativeSelect>
         </div>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" className="size-4 accent-[#7C3AED]" {...register("captions")} /> Gerar legendas automáticas
+        <label className="flex items-center gap-2 text-sm sm:col-span-full">
+          <input type="checkbox" className="size-4 accent-brand" {...register("captions")} /> Gerar legendas automáticas
         </label>
-        {quote.error && <ErrorAlert error={quote.error} className="sm:col-span-2" />}
-        <div className="sm:col-span-2">
-          <Button type="submit" loading={quote.isPending}>
+        {quote.error && <ErrorAlert error={quote.error} className="sm:col-span-full" />}
+        <div className="sm:col-span-full">
+          <Button type="submit" size="lg" loading={quote.isPending}>
             <Coins /> Ver orçamento
           </Button>
         </div>

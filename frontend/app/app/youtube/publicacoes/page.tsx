@@ -21,7 +21,7 @@ import { toast } from "@/components/ui/toast";
 import {
   useAuthorizeUpload, usePublicationAction, usePublicationHistory, usePublications, useYoutubeChannels,
 } from "@/hooks/use-youtube";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, parseUtc } from "@/lib/format";
 import type { Publication, PublicationList, PublicationStatus } from "@/lib/types";
 
 type V = "success" | "warning" | "destructive" | "secondary" | "default" | "info";
@@ -47,7 +47,7 @@ const DELETABLE: PublicationStatus[] = ["draft", "in_review", "awaiting_approval
 
 function toLocalInput(iso: string | null) {
   if (!iso) return "";
-  const d = new Date(iso);
+  const d = parseUtc(iso);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -312,7 +312,7 @@ function QueueView({ view }: { view: "queue" | "history" }) {
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm">{d.google.message} A fila pode ser preparada, mas o envio fica indisponível.</div>
       )}
       {view === "queue" && channels.data && channels.data.items.length === 0 && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-brand/40 bg-brand/10 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-2xl border border-brand/30 bg-card-2 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
           <p>Para publicar, conecte um canal do YouTube. A conexão é feita pelo Google, sem pedir sua senha, e nenhum vídeo é enviado sem a sua confirmação.</p>
           <Button asChild size="sm" className="shrink-0"><Link href="/app/youtube/canais">Conectar YouTube</Link></Button>
         </div>
@@ -347,7 +347,7 @@ function Page() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold">Fila de Publicação</h1>
+        <h1 className="page-title">Fila de Publicação</h1>
         <p className="mt-1 text-sm text-fg-muted">Revise, agende e envie seus vídeos ao YouTube pela API oficial. Nada é publicado sem a sua confirmação.</p>
       </div>
       <Tabs defaultValue="queue">

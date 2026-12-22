@@ -47,7 +47,7 @@ export function PostActions({ post, onComment }: { post: Post; onComment?: () =>
         aria-label={post.liked_by_me ? "Remover curtida" : "Curtir"}
         className={cn(
           "flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-card-2 disabled:opacity-40",
-          post.liked_by_me ? "text-pink-400" : "text-fg-muted hover:text-fg",
+          post.liked_by_me ? "text-magenta" : "text-fg-muted hover:text-fg",
         )}
       >
         <Heart key={String(post.liked_by_me)} className={cn("size-4", post.liked_by_me && "animate-pop fill-current")} />
@@ -128,7 +128,7 @@ export function PostMenu({ post, afterDelete }: { post: Post; afterDelete?: () =
 export function PostCard({ post }: { post: Post }) {
   const router = useRouter();
   return (
-    <Card className="overflow-hidden transition-[border-color,box-shadow] duration-300 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/10">
+    <Card className="overflow-hidden border-line-soft transition-[border-color,box-shadow] duration-300 hover:border-[#3a3a3a] hover:shadow-xl hover:shadow-black/40">
       <div className="flex items-center gap-3 p-4 pb-3">
         <AuthorLink author={post.author}>
           <UserAvatar name={post.author.name} url={post.author.avatar_url} />

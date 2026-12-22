@@ -163,7 +163,7 @@ function ChannelsInner() {
     <div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Meus Canais</h1>
+          <h1 className="page-title">Meus Canais</h1>
           <p className="mt-1 max-w-2xl text-sm text-fg-muted">Conecte seus canais do YouTube para acompanhar os dados e, nas próximas etapas, publicar vídeos.</p>
         </div>
         {d?.available && (
@@ -185,7 +185,7 @@ function ChannelsInner() {
         </div>
       )}
 
-      <div className="mt-6 flex items-start gap-3 rounded-2xl border border-brand/25 bg-brand/5 p-4 text-sm">
+      <div className="mt-6 flex items-start gap-3 rounded-2xl border border-brand/30 bg-card-2 p-4 text-sm">
         <ShieldCheck className="mt-0.5 size-5 shrink-0 text-brand-light" />
         <div className="space-y-1 text-fg-muted">
           <p><span className="font-medium text-fg">A CLIPIA nunca pede sua senha do Google.</span> Você autoriza na página oficial do Google e pode revogar o acesso a qualquer momento, aqui ou em myaccount.google.com/permissions.</p>
@@ -201,7 +201,7 @@ function ChannelsInner() {
           </div>
         ) : d && d.items.length === 0 ? (
           <div className="flex flex-col items-center rounded-2xl border border-dashed border-line bg-card/50 px-6 py-14 text-center">
-            <span className="flex size-14 items-center justify-center rounded-2xl bg-brand/15 ring-1 ring-brand/30">
+            <span className="flex size-14 items-center justify-center rounded-2xl bg-card-2 ring-1 ring-line">
               <Tv className="size-6 text-brand-light" />
             </span>
             <p className="mt-4 font-medium">Nenhum canal conectado</p>

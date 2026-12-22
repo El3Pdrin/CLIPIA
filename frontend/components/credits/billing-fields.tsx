@@ -52,7 +52,7 @@ export function BillingFields({
               onClick={() => onMethod(v)}
               className={cn(
                 "flex items-center gap-3 rounded-xl border p-4 text-left transition-colors",
-                method === v ? "border-brand bg-brand/15" : "border-line bg-bg2 hover:border-brand/40",
+                method === v ? "border-brand bg-card-2" : "border-line bg-bg2 hover:border-[#3a3a3a]",
               )}
             >
               <m.icon className="size-5 text-brand-light" />

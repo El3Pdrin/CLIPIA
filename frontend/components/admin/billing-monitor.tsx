@@ -83,7 +83,7 @@ export function BillingMonitorSection() {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Monitoramento financeiro</h2>
+        <h2 className="text-[19px] font-semibold tracking-tight">Monitoramento financeiro</h2>
         <button type="button" onClick={() => q.refetch()} className="text-sm text-fg-muted hover:text-fg">
           {q.isFetching ? "Atualizando…" : "Atualizar"}
         </button>

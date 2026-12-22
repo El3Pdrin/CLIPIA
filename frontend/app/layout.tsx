@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
 
-export const viewport: Viewport = { themeColor: "#09090F" };
+export const viewport: Viewport = { themeColor: "#080808" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

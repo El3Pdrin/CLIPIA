@@ -115,7 +115,7 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
         {STEPS.map((s, i) => (
           <li key={s}>
             <button type="button" disabled={i > step} onClick={() => setStep(i)}
-              className={`rounded-full border px-3 py-1 text-xs transition ${i === step ? "border-brand bg-brand/20 text-fg" : i < step ? "border-line text-fg" : "border-line/50 text-fg-muted"}`}>
+              className={`rounded-full border px-3 py-1 text-xs transition ${i === step ? "border-brand bg-card-2 text-fg" : i < step ? "border-line text-fg" : "border-line/50 text-fg-muted"}`}>
               {i + 1}. {s}
             </button>
           </li>
@@ -126,7 +126,7 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
           <div className="grid gap-3 md:grid-cols-3">
             {MODES.map((m) => (
               <button key={m.key} type="button" onClick={() => set({ mode: m.key })}
-                className={`rounded-xl border p-4 text-left transition ${f.mode === m.key ? "border-brand bg-brand/10" : "border-line hover:border-brand/50"}`}>
+                className={`rounded-xl border p-4 text-left transition ${f.mode === m.key ? "border-brand bg-card-2" : "border-line hover:border-[#3a3a3a]"}`}>
                 <p className="font-semibold">{m.label}</p>
                 <p className="mt-1 text-xs text-fg-muted">{m.desc}</p>
               </button>
@@ -185,7 +185,7 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
             <div className="flex flex-wrap gap-2">
               {DURATIONS.map((d) => (
                 <button key={d} type="button" onClick={() => set({ duration_seconds: d })}
-                  className={`rounded-lg border px-4 py-2 text-sm ${f.duration_seconds === d ? "border-brand bg-brand/20" : "border-line text-fg-muted hover:text-fg"}`}>{fmtDur(d)}</button>
+                  className={`rounded-lg border px-4 py-2 text-sm ${f.duration_seconds === d ? "border-brand bg-card-2" : "border-line text-fg-muted hover:text-fg"}`}>{fmtDur(d)}</button>
               ))}
             </div>
           </div>
@@ -241,7 +241,7 @@ function Wizard({ onCancel }: { onCancel: () => void }) {
                   return (
                     <button key={c.id} type="button" aria-pressed={on}
                       onClick={() => set({ character_ids: on ? f.character_ids.filter((x) => x !== c.id) : [...f.character_ids, c.id].slice(0, 6) })}
-                      className={`rounded-full border px-3 py-1 text-xs ${on ? "border-brand bg-brand/20" : "border-line text-fg-muted"}`}>{c.name}</button>
+                      className={`rounded-full border px-3 py-1 text-xs ${on ? "border-brand bg-card-2" : "border-line text-fg-muted"}`}>{c.name}</button>
                   );
                 })}
                 {!characters.data?.length && <span className="text-xs text-fg-muted">Nenhum personagem criado (opcional).</span>}
@@ -297,7 +297,7 @@ function ProductionList({ onNew }: { onNew: () => void }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Produzir Vídeo</h1>
+          <h1 className="page-title">Produzir Vídeo</h1>
           <p className="text-sm text-fg-muted">Do tema ao vídeo pronto: roteiro, cenas, narração, montagem, thumbnail e metadados.</p>
         </div>
         <Button onClick={onNew}><Plus className="size-4" />Nova produção</Button>
@@ -314,16 +314,16 @@ function ProductionList({ onNew }: { onNew: () => void }) {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((p) => (
-            <div key={p.id} className="group relative overflow-hidden rounded-2xl border border-line bg-card transition hover:border-brand/50">
+            <div key={p.id} className="lift group relative overflow-hidden rounded-2xl border border-line-soft bg-card">
               <Link href={`/app/youtube/produzir/${p.id}`} className="block">
-                <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-brand/25 via-card to-bg">
+                <div className="flex aspect-video items-center overflow-hidden justify-center bg-gradient-to-br from-card-2 to-bg-alt">
                   {p.thumbnail_url
                     // eslint-disable-next-line @next/next/no-img-element
-                    ? <img src={p.thumbnail_url} alt="" className="h-full w-full object-cover" />
-                    : <Sparkles className="size-8 text-brand-light/70" />}
+                    ? <img src={p.thumbnail_url} alt="" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+                    : <Sparkles className="size-9 text-fg-subtle" />}
                 </div>
                 <div className="space-y-2 p-4">
-                  <p className="truncate font-medium">{p.title}</p>
+                  <p className="truncate text-[15px] font-semibold tracking-tight">{p.title}</p>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <ProjectStatusBadge status={p.status} />
                     <Badge variant="secondary">{MODES.find((m) => m.key === p.mode)?.label}</Badge>
@@ -332,7 +332,7 @@ function ProductionList({ onNew }: { onNew: () => void }) {
                   <p className="text-xs text-fg-muted">{p.updated_at ? formatDate(p.updated_at) : ""}</p>
                 </div>
               </Link>
-              <Button variant="ghost" size="icon" aria-label="Excluir produção" className="absolute right-2 top-2 bg-black/40 opacity-0 transition group-hover:opacity-100 focus:opacity-100"
+              <Button variant="ghost" size="icon" aria-label="Excluir produção" className="absolute right-2 top-2 bg-black/40 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                 onClick={() => setDel(p.id)}><Trash2 className="size-4" /></Button>
             </div>
           ))}

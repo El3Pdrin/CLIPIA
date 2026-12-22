@@ -55,32 +55,36 @@ export function ClipsView({ project }: { project: ProjectDetail }) {
       {!clips.length && !activeJob && !trackJob && <ClipsProcessForm projectId={project.id} onStarted={setTrackJob} />}
 
       {clips.length > 0 && (
-        <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
-          <div className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold text-fg-muted">Clips gerados ({clips.length})</h2>
+        <div className="flex flex-col gap-8">
+          <div>
+            <h2 className="section-title mb-4">Clips gerados <span className="text-fg-subtle">({clips.length})</span></h2>
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
             {clips.map((c, i) => (
               <button
                 key={c.id}
                 onClick={() => setSelectedId(c.id)}
                 className={cn(
-                  "flex items-center gap-3 rounded-xl border p-3 text-left transition-colors",
-                  selected?.id === c.id ? "border-brand/60 bg-brand/10" : "border-line bg-card hover:border-brand/40",
+                  "lift group flex min-w-0 flex-col overflow-hidden rounded-2xl border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                  selected?.id === c.id ? "border-brand bg-card-2 hover:border-brand" : "border-line-soft bg-card",
                 )}
               >
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-bg2 text-xs font-bold text-brand-light">{i + 1}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{c.title || `Clip ${i + 1}`}</p>
+                <span className="relative flex aspect-video w-full items-center justify-center bg-gradient-to-br from-card-2 to-bg-alt">
+                  <span className={cn("text-4xl font-semibold tracking-tight transition-colors", selected?.id === c.id ? "text-brand" : "text-fg-subtle group-hover:text-fg-muted")}>{i + 1}</span>
+                  {c.dirty?.length > 0 && <Badge variant="warning" className="absolute right-2 top-2">não renderizado</Badge>}
+                </span>
+                <div className="w-full min-w-0 p-3.5">
+                  <p className="truncate text-[15px] font-semibold tracking-tight">{c.title || `Clip ${i + 1}`}</p>
                   <p className="text-xs text-fg-muted">
                     {formatSeconds(c.start_seconds)} – {formatSeconds(c.end_seconds)}
                     {c.score != null && ` · Score ${Math.round(c.score * (c.score <= 1 ? 100 : 1))}`}
                   </p>
                 </div>
-                {c.dirty?.length > 0 && <Badge variant="warning">não renderizado</Badge>}
               </button>
             ))}
+            </div>
           </div>
           {selected ? (
-            <div className="grid gap-6 xl:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-2">
               <AssetPreview
                 assetId={clipAssetId(selected.id, selected.output_asset_id)}
                 asset={assetFor(clipAssetId(selected.id, selected.output_asset_id))}

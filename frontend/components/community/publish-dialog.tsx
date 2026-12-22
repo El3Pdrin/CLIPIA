@@ -71,7 +71,7 @@ function PostFields({
               aria-pressed={visibility === o.v}
               className={cn(
                 "rounded-xl border p-3 text-left transition-colors",
-                visibility === o.v ? "border-brand bg-brand/10" : "border-line hover:bg-card-2",
+                visibility === o.v ? "border-brand bg-card-2" : "border-line hover:bg-card-2",
               )}
             >
               <o.icon className="size-4 text-brand-light" />

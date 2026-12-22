@@ -57,7 +57,7 @@ export default function ProjectsPage() {
           </>
         }
       />
-      <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mb-6 flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
       <Tabs value={type} onValueChange={(v) => setType(v as typeof type)}>
         <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="all">Todos</TabsTrigger>
@@ -72,14 +72,14 @@ export default function ProjectsPage() {
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar projetos" aria-label="Buscar projetos" className="pl-9" />
           </div>
           <select value={group} onChange={(e) => setGroup(e.target.value as typeof group)} aria-label="Filtrar por situação"
-            className="h-10 rounded-xl border border-line bg-card px-3 text-sm text-fg transition-colors hover:border-brand/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+            className="h-11 rounded-[10px] border border-line bg-bg2 px-3 text-sm text-fg transition-colors hover:border-[#3a3a3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
             <option value="todos">Todas as situações</option>
             <option value="andamento">Em andamento</option>
             <option value="concluido">Concluídos</option>
             <option value="falha">Com falha</option>
           </select>
           <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Ordenar"
-            className="h-10 rounded-xl border border-line bg-card px-3 text-sm text-fg transition-colors hover:border-brand/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+            className="h-11 rounded-[10px] border border-line bg-bg2 px-3 text-sm text-fg transition-colors hover:border-[#3a3a3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
             <option value="recent">Mais recentes</option>
             <option value="old">Mais antigos</option>
             <option value="name">Nome (A–Z)</option>
@@ -87,7 +87,7 @@ export default function ProjectsPage() {
           <div className="flex rounded-xl border border-line bg-card p-0.5" role="group" aria-label="Modo de exibição">
             {([["grid", LayoutGrid, "Grade"], ["list", List, "Lista"]] as const).map(([v, Icon, label]) => (
               <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} title={label} aria-label={label}
-                className={`rounded-lg p-2 transition-all duration-200 ${view === v ? "bg-brand/20 text-brand-light" : "text-fg-muted hover:text-fg"}`}>
+                className={`rounded-lg p-2 transition-all duration-200 ${view === v ? "bg-card-2 text-brand" : "text-fg-muted hover:text-fg"}`}>
                 <Icon className="size-4" />
               </button>
             ))}

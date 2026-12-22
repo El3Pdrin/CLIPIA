@@ -169,7 +169,7 @@ function SearchTab({ niches }: { niches: string[] }) {
         <div className="mt-3 flex flex-wrap gap-2">
           {PRESETS.map(([k, l]) => (
             <button key={k} type="button" onClick={() => togglePreset(k)} aria-pressed={preset === k}
-              className={cn("rounded-full border px-3 py-1 text-xs transition-colors", preset === k ? "border-brand bg-brand/20 text-fg" : "border-line text-fg-muted hover:text-fg")}>
+              className={cn("rounded-full border px-3 py-1 text-xs transition-colors", preset === k ? "border-brand bg-card-2 text-fg" : "border-line text-fg-muted hover:text-fg")}>
               {l}
             </button>
           ))}
@@ -177,7 +177,7 @@ function SearchTab({ niches }: { niches: string[] }) {
       </form>
 
       {compare.length > 0 && (
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-2 text-sm">
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-brand/30 bg-card-2 px-4 py-2 text-sm">
           <span>{compare.length === 1 ? "Selecione mais um vídeo para comparar." : "Dois vídeos selecionados."}</span>
           <Button size="sm" variant="ghost" onClick={() => setCompare([])}>Limpar</Button>
         </div>
@@ -297,7 +297,7 @@ function SavedTab({ cost, onSearch }: { cost: number | undefined; onSearch: () =
       <div className="flex flex-wrap gap-2">
         {([["all", "Todas"], ["fav", "Favoritas"], ...Object.entries(STATUS_LABEL)] as [typeof filter, string][]).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
-            className={cn("rounded-full border px-3 py-1 text-xs", filter === k ? "border-brand bg-brand/20" : "border-line text-fg-muted hover:text-fg")}>
+            className={cn("rounded-full border px-3 py-1 text-xs", filter === k ? "border-brand bg-card-2" : "border-line text-fg-muted hover:text-fg")}>
             {l}
           </button>
         ))}
@@ -345,7 +345,7 @@ export default function IdeasPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold tracking-tight">Caçador de Ideias</h1>
+      <h1 className="page-title">Caçador de Ideias</h1>
       <p className="mt-1 max-w-2xl text-sm text-fg-muted">Descubra assuntos e vídeos com bom desempenho no YouTube para inspirar produções originais.</p>
 
       <div className="mt-5 flex gap-1 border-b border-line" role="tablist">

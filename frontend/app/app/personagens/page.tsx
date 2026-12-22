@@ -80,7 +80,7 @@ function CharacterForm({ initial, onDone }: { initial: Character | null; onDone:
   );
 }
 
-function ReferenceImage({ character }: { character: Character }) {
+function ReferenceImage({ character, children }: { character: Character; children: React.ReactNode }) {
   const ref = React.useRef<HTMLInputElement>(null);
   const mut = useCharacterReference();
   const send = (file: File | null) =>
@@ -92,10 +92,10 @@ function ReferenceImage({ character }: { character: Character }) {
       },
     );
   return (
-    <div className="flex items-center gap-3">
-      <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-line bg-bg">
+    <>
+      <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-gradient-to-br from-card-2 to-bg-alt">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {character.reference_url ? <img src={character.reference_url} alt={`Referência de ${character.name}`} className="h-full w-full object-cover" /> : <ImagePlus className="size-5 text-fg-muted" />}
+        {character.reference_url ? <img src={character.reference_url} alt={`Referência de ${character.name}`} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" /> : <span aria-hidden className="text-7xl font-semibold tracking-tight text-line">{character.name.slice(0, 1).toUpperCase()}</span>}
       </div>
       <input
         ref={ref}
@@ -108,9 +108,11 @@ function ReferenceImage({ character }: { character: Character }) {
           e.target.value = "";
         }}
       />
-      <div className="flex flex-col items-start gap-1">
+      <div className="flex flex-1 flex-col gap-3 p-5">
+      {children}
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
         <Button type="button" variant="outline" size="sm" loading={mut.isPending} onClick={() => ref.current?.click()}>
-          {character.reference_url ? "Trocar referência" : "Enviar referência"}
+          <ImagePlus /> {character.reference_url ? "Trocar referência" : "Enviar referência"}
         </Button>
         {character.reference_url ? (
           <button type="button" className="text-xs text-fg-muted hover:text-fg" disabled={mut.isPending} onClick={() => send(null)}>
@@ -120,7 +122,8 @@ function ReferenceImage({ character }: { character: Character }) {
           <p className="text-xs text-fg-muted">Foto ou arte do personagem: a IA mantém a aparência em todas as cenas.</p>
         )}
       </div>
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -140,7 +143,7 @@ export default function CharactersPage() {
           </Button>
         }
       />
-      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-brand/20 bg-gradient-to-r from-brand/10 to-transparent p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-brand/20 bg-card p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
         <p className="text-fg-muted"><span className="font-medium text-fg">Reutilize seus personagens</span> ao criar vídeos: selecione-os na etapa de personagens.</p>
         <div className="flex flex-wrap gap-2">
           <Button asChild size="sm" variant="secondary"><Link href="/app/stories">AI Video 3D</Link></Button>
@@ -154,19 +157,17 @@ export default function CharactersPage() {
       {list.isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-40" />
+            <Skeleton key={i} className="h-80" />
           ))}
         </div>
       ) : list.data?.length ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.data.map((c) => (
-            <Card key={c.id} className="flex flex-col gap-3 p-5">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-2 font-bold text-white">
-                  {c.name.slice(0, 1).toUpperCase()}
-                </span>
+            <Card key={c.id} className="group flex flex-col overflow-hidden border-line-soft">
+              <ReferenceImage character={c}>
+              <div className="flex items-center gap-1">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{c.name}</p>
+                  <p className="truncate text-[17px] font-semibold tracking-tight">{c.name}</p>
                   {c.voice && <p className="text-xs text-fg-muted">Voz: {c.voice}</p>}
                 </div>
                 <Button variant="ghost" size="icon" className="size-8" onClick={() => setEditing(c)} aria-label={`Editar ${c.name}`}>
@@ -177,8 +178,8 @@ export default function CharactersPage() {
                 </Button>
               </div>
               {c.description && <p className="line-clamp-3 text-sm text-fg-muted">{c.description}</p>}
-              {c.visual_traits && <p className="line-clamp-2 text-xs text-brand-light/80">{c.visual_traits}</p>}
-              <ReferenceImage character={c} />
+              {c.visual_traits && <p className="line-clamp-2 text-xs text-fg-subtle">{c.visual_traits}</p>}
+              </ReferenceImage>
             </Card>
           ))}
         </div>

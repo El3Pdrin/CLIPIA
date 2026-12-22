@@ -175,9 +175,9 @@ export function StoryView({ project }: { project: ProjectDetail }) {
             </TabsTrigger>
           </TabsList>
           <TabsContent value="roteiro">
-            <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
               <ScriptEditor key={project.updated_at} projectId={project.id} script={script} readOnly={busy} onDirtyChange={setScriptDirty} />
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-4 lg:sticky lg:top-20 lg:self-start">
                 {!busy && <GenerateBox projectId={project.id} onStarted={setTrackJob} unsaved={scriptDirty} />}
                 <Card className="p-5 text-xs text-fg-muted">
                   Gerações de roteiro usadas: {project.script_generations}{scriptLimit != null ? ` de ${scriptLimit}` : ""}. Qualquer custo é exibido antes de confirmar.
@@ -187,7 +187,7 @@ export function StoryView({ project }: { project: ProjectDetail }) {
           </TabsContent>
           <TabsContent value="resultado">
             {outputAssetId ? (
-              <div className="mx-auto max-w-3xl">
+              <div className="mx-auto max-w-4xl">
                 <AssetPreview assetId={outputAssetId} asset={outputAsset} title={project.title} />
               </div>
             ) : (

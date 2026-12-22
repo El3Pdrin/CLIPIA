@@ -53,7 +53,7 @@ export default function ProjectDetailPage() {
           </form>
         ) : (
           <>
-            <h1 className="text-2xl font-semibold tracking-tight">{data.title}</h1>
+            <h1 className="page-title">{data.title}</h1>
             <Button
               variant="ghost"
               size="icon"

@@ -53,7 +53,7 @@ function Section({ title, children, actions }: { title: string; children: React.
   return (
     <section className="rounded-2xl border border-line bg-card p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-brand-light">{title}</h2>
+        <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
         {actions}
       </div>
       {children}
@@ -154,14 +154,14 @@ function SceneCard({ p, sc, first, last }: { p: Production; sc: ProductionScene;
   const changed = JSON.stringify([d.title, d.narration, d.caption, d.visual_prompt, d.duration_seconds, d.media_type, d.transition])
     !== JSON.stringify([sc.title, sc.narration, sc.caption, sc.visual_prompt, sc.duration_seconds, sc.media_type, sc.transition]);
   return (
-    <div className="rounded-2xl border border-line bg-card p-4">
-      <div className="grid gap-4 md:grid-cols-[220px_1fr]">
+    <div className="min-w-0 rounded-2xl border border-line-soft bg-card p-4 sm:p-5">
+      <div className="grid gap-5 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-1">
         <div className="space-y-2">
           <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-line bg-bg">
             {sc.video_url ? <video src={sc.video_url} poster={sc.image_url ?? undefined} muted loop playsInline autoPlay className="h-full w-full object-cover" aria-label={`Animação 3D da cena ${sc.index + 1}`} />
               // eslint-disable-next-line @next/next/no-img-element
               : sc.image_url ? <img src={sc.image_url} alt={`Cena ${sc.index + 1}`} className="h-full w-full object-cover" /> : <ImagePlus className="size-6 text-fg-muted" />}
-            <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 text-xs">#{sc.index + 1}</span>
+            <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium">#{sc.index + 1}</span>
           </div>
           <div className="flex flex-wrap gap-1">{sc.dirty.map((x) => <Badge key={x} variant="warning">{DIRTY[x] ?? x}</Badge>)}</div>
           <div className="flex flex-wrap gap-1.5">
@@ -219,7 +219,9 @@ function ScenesTab({ p }: { p: Production }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-fg-muted">{p.scenes.length} cenas · {Math.round(total)} s. Alterar uma cena não obriga a refazer o vídeo inteiro: só ela é reprocessada.</p>
+      <div className="grid gap-4 xl:grid-cols-2">
       {p.scenes.map((sc, i) => <SceneCard key={`${sc.id}:${JSON.stringify(sc)}`} p={p} sc={sc} first={i === 0} last={i === p.scenes.length - 1} />)}
+      </div>
     </div>
   );
 }
@@ -398,7 +400,7 @@ function VideoTab({ p }: { p: Production }) {
             ))}
             <div className="flex min-w-[640px] items-center gap-2">
               <span className="w-20 shrink-0 text-fg-muted">Trilha</span>
-              <div className={`flex-1 rounded px-1 py-1 ${p.music ? "bg-fuchsia-500/25" : "border border-dashed border-line text-fg-muted"}`}>{p.music ? `${p.music.filename ?? "trilha"} · ${p.music.volume}%` : "sem trilha"}</div>
+              <div className={`flex-1 rounded px-1 py-1 ${p.music ? "bg-magenta/25" : "border border-dashed border-line text-fg-muted"}`}>{p.music ? `${p.music.filename ?? "trilha"} · ${p.music.volume}%` : "sem trilha"}</div>
             </div>
             <p className="text-fg-muted">Duração total: {Math.round(total)} s. Edite cortes, durações, transições e legendas na aba Cenas.</p>
           </div>
@@ -458,7 +460,7 @@ function ThumbTab({ p }: { p: Production }) {
           <div className="space-y-2">
             <Label>Gerar com IA</Label>
             <div className="flex gap-2">
-              <NativeSelect value={count} onChange={(e) => setCount(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} variação{n > 1 ? "ões" : ""}</option>)}</NativeSelect>
+              <NativeSelect value={count} onChange={(e) => setCount(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} {n === 1 ? "variação" : "variações"}</option>)}</NativeSelect>
             </div>
             <Input value={prompt} maxLength={500} placeholder="Ideia visual (opcional)" onChange={(e) => setPrompt(e.target.value)} />
             <CostedJobButton productionId={p.id} step="thumbnail" count={count} path="/thumbnails/generate" body={{ count, prompt }} size="sm"
@@ -583,7 +585,7 @@ function MetaTab({ p }: { p: Production }) {
       <div className="space-y-5">
         {p.seo && (
           <Section title="Indicador de SEO">
-            <p className="text-3xl font-bold">{p.seo.score}<span className="text-base font-normal text-fg-muted">/100</span></p>
+            <p className="text-[34px] font-semibold leading-none tracking-tight">{p.seo.score}<span className="text-base font-normal text-fg-muted">/100</span></p>
             <ul className="mt-3 space-y-1.5 text-xs">
               {p.seo.factors.map((f) => (
                 <li key={f.key}>
@@ -622,7 +624,7 @@ function Workspace() {
       <Link href="/app/youtube/produzir" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="size-4" />Produções</Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">{p.title}</h1>
+          <h1 className="page-title">{p.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <ProjectStatusBadge status={p.status} />
             <Badge variant="secondary">{MODE_LABEL[p.mode]}</Badge>
@@ -637,14 +639,14 @@ function Workspace() {
         )}
       </div>
       {p.running_job && (
-        <div className="rounded-xl border border-brand/40 bg-brand/10 p-3 text-sm">
+        <div className="rounded-xl border border-brand/30 bg-card-2 p-3 text-sm">
           <div className="flex justify-between"><span>Processando: {p.running_job.stage}</span><span>{p.running_job.progress}%</span></div>
           <div className="mt-2 h-1.5 rounded-full bg-bg"><div className="h-1.5 rounded-full bg-brand transition-all" style={{ width: `${p.running_job.progress}%` }} /></div>
         </div>
       )}
       {p.last_failure && <FailurePanel p={p} />}
       <Tabs defaultValue="roteiro">
-        <TabsList className="flex-wrap">
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="roteiro">Roteiro</TabsTrigger>
           <TabsTrigger value="cenas">Cenas{p.scenes.length ? ` (${p.scenes.length})` : ""}</TabsTrigger>
           <TabsTrigger value="audio">Narração e áudio</TabsTrigger>

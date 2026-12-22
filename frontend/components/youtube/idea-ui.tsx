@@ -47,7 +47,7 @@ export function ResultCard({ r, onOpen, onSave, saving, selected, onToggleCompar
   onToggleCompare: () => void;
 }) {
   return (
-    <div className={cn("group flex flex-col overflow-hidden rounded-2xl border bg-card transition-colors", selected ? "border-brand" : "border-line hover:border-brand/50")}>
+    <div className={cn("group flex flex-col overflow-hidden rounded-2xl border bg-card transition-colors", selected ? "border-brand" : "border-line hover:border-[#3a3a3a]")}>
       <button type="button" onClick={onOpen} className="relative block aspect-video w-full overflow-hidden bg-bg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
         {r.thumbnail_url && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -229,7 +229,7 @@ export function CompareDialog({ items, onClose }: { items: IdeaSearchResult[]; o
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted">{label}</p>
+      <p className="text-[11px] font-medium text-fg-mutedr text-fg-muted">{label}</p>
       <div className="mt-1 text-sm">{children}</div>
     </div>
   );
@@ -237,7 +237,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 export function AnalysisView({ a, mock }: { a: IdeaAnalysis; mock?: boolean }) {
   return (
-    <div className="space-y-3 rounded-xl border border-brand/25 bg-brand/5 p-4">
+    <div className="space-y-3 rounded-xl border border-brand/30 bg-card-2 p-4">
       {mock && <Badge variant="warning">Conteúdo de demonstração (provedor simulado)</Badge>}
       <Field label="Assunto central">{a.central_subject}</Field>
       <Field label="Proposta">{a.proposal}</Field>

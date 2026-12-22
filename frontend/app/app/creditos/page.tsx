@@ -62,12 +62,12 @@ export default function CreditsPage() {
           { label: "Reservado em processamentos", value: wallet.data?.reserved, icon: Lock },
         ].map((c) => (
           <Card key={c.label} className="flex items-center gap-4 p-5">
-            <span className={cn("flex size-12 items-center justify-center rounded-2xl", c.accent ? "bg-brand/15 text-brand-light" : "bg-bg2 text-fg-muted")}>
-              <c.icon className="size-6" />
+            <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", c.accent ? "bg-card-2 text-brand" : "bg-bg2 text-fg-muted")}>
+              <c.icon className="size-5" />
             </span>
             <div>
               <p className="text-sm text-fg-muted">{c.label}</p>
-              {wallet.isLoading ? <Skeleton className="mt-1 h-7 w-24" /> : <p className="text-2xl font-bold">{formatNumber(c.value ?? 0)}</p>}
+              {wallet.isLoading ? <Skeleton className="mt-1 h-7 w-24" /> : <p className="text-[26px] font-semibold leading-tight tracking-tight">{formatNumber(c.value ?? 0)}</p>}
             </div>
           </Card>
         ))}
@@ -102,7 +102,7 @@ export default function CreditsPage() {
       {hasSub ? <CheckoutPanel /> : null}
 
       <div className="mb-4 mt-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-lg font-semibold">Extrato de créditos</h2>
+        <h2 className="text-[19px] font-semibold tracking-tight">Extrato de créditos</h2>
         <div className="flex flex-wrap items-center gap-2">
           {KINDS.map((k) => (
             <button
@@ -112,7 +112,7 @@ export default function CreditsPage() {
               onClick={() => changeFilter({ ...filter, kind: k.key })}
               className={cn(
                 "rounded-full border px-3 py-1 text-sm transition-colors",
-                filter.kind === k.key ? "border-brand bg-brand/20 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
+                filter.kind === k.key ? "border-brand bg-card-2 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
               )}
             >
               {k.label}

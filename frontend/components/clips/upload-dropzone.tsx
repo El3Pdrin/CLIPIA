@@ -62,7 +62,7 @@ export function UploadDropzone({ projectId, onUploaded, bare }: { projectId: str
         <p className="text-sm text-fg-muted">MP4, MOV, WEBM ou MKV · até {formatBytes(MAX_UPLOAD_BYTES)}</p>
       ) : (
         <>
-          <h2 className="text-lg font-semibold">1. Envie seu vídeo</h2>
+          <h2 className="text-[19px] font-semibold tracking-tight">1. Envie seu vídeo</h2>
           <p className="mt-1 text-sm text-fg-muted">MP4, MOV, WEBM ou MKV · até {formatBytes(MAX_UPLOAD_BYTES)}</p>
         </>
       )}
@@ -82,12 +82,15 @@ export function UploadDropzone({ projectId, onUploaded, bare }: { projectId: str
           pick(e.dataTransfer.files?.[0]);
         }}
         className={cn(
-          "mt-4 flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors",
-          drag ? "border-brand bg-brand/10" : "border-line bg-bg2 hover:border-brand/50",
+          "group mt-4 flex min-h-[280px] cursor-pointer flex-col items-center justify-center gap-4 rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:min-h-[320px]",
+          uploading && "cursor-progress",
+          drag ? "border-brand bg-brand/[0.06]" : file ? "border-brand/50 bg-bg-alt" : "border-[#3a3a3a] bg-bg-alt hover:border-brand/60 hover:bg-bg2",
         )}
       >
-        <UploadCloud className="size-10 text-brand-light" />
-        <p className="font-medium">Arraste o vídeo aqui ou clique para selecionar</p>
+        <span className={cn("flex size-16 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-200", drag ? "scale-105 bg-brand text-on-brand" : "bg-card-2 text-brand group-hover:-translate-y-0.5")}>
+          <UploadCloud className="size-7" />
+        </span>
+        <p className="text-[17px] font-semibold tracking-tight">Arraste o vídeo aqui ou clique para selecionar</p>
         <input
           ref={inputRef}
           type="file"
@@ -98,7 +101,7 @@ export function UploadDropzone({ projectId, onUploaded, bare }: { projectId: str
         />
       </div>
       {file && (
-        <div className="mt-4 flex items-center gap-3 rounded-xl border border-line bg-bg2 p-3">
+        <div className="mt-4 flex items-center gap-3 rounded-xl border border-line bg-card-2 p-4">
           <FileVideo className="size-5 text-brand-light" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{file.name}</p>
@@ -117,7 +120,7 @@ export function UploadDropzone({ projectId, onUploaded, bare }: { projectId: str
         </div>
       )}
       {error ? <ErrorAlert error={error} className="mt-4" /> : null}
-      <Button className="mt-4" disabled={!file} loading={uploading} onClick={start}>
+      <Button size="lg" className="mt-5 w-full sm:w-auto" disabled={!file} loading={uploading} onClick={start}>
         {uploading ? `Enviando… ${progress}%` : "Enviar vídeo"}
       </Button>
     </Wrapper>

@@ -33,20 +33,22 @@ export function InfinitePosts({
   if (query.error) return <ErrorAlert error={query.error} />;
   if (query.isLoading)
     return (
-      <div className="mx-auto max-w-xl space-y-6">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Skeleton key={i} className="h-[520px]" />
+      <div className="grid items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-[380px]" />
         ))}
       </div>
     );
   if (!posts.length) return <EmptyState icon={Users} title={empty.title} description={empty.description} action={empty.action} />;
   return (
-    <div className="mx-auto max-w-xl space-y-6">
+    <div className="space-y-6">
+      <div className="grid items-start gap-5 md:grid-cols-2 xl:grid-cols-3">
       {posts.map((p, i) => (
-        <div key={p.id} className="animate-fade-up" style={{ "--i": i % 10 } as React.CSSProperties}>
+        <div key={p.id} className="animate-fade-up min-w-0" style={{ "--i": i % 10 } as React.CSSProperties}>
           <PostCard post={p} />
         </div>
       ))}
+      </div>
       <div ref={sentinel} />
       {hasNextPage && (
         <div className="flex justify-center">

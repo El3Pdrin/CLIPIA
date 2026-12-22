@@ -10,9 +10,9 @@ export function PlanCards() {
   return (
     <div>
       <PricingCards cycle={cycle} onCycle={setCycle} />
-      <p className="mt-8 text-center text-sm text-[#A5A0AA]">
+      <p className="mt-8 text-center text-sm text-fg-muted">
         Compare todos os recursos, veja os pacotes adicionais e o consumo de cada ferramenta em{" "}
-        <Link href="/precos" className="font-medium text-[#B77AFF] hover:text-white">
+        <Link href="/precos" className="font-medium text-brand hover:text-white">
           Planos e preços
         </Link>
         .

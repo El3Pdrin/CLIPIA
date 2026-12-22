@@ -15,8 +15,8 @@ export function AdminQueryState({ isLoading, error }: { isLoading: boolean; erro
 export function MetricCard({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
     <Card className="p-5">
-      <p className="text-xs uppercase tracking-wide text-fg-muted">{label}</p>
-      <p className="mt-2 text-2xl font-bold">{value}</p>
+      <p className="text-[13px] text-fg-muted">{label}</p>
+      <p className="mt-2 text-[26px] font-semibold leading-tight tracking-[-0.025em] tabular-nums [overflow-wrap:anywhere]">{value}</p>
       {hint && <p className="mt-1 text-xs text-fg-muted">{hint}</p>}
     </Card>
   );
@@ -38,6 +38,8 @@ const LABELS: Record<string, string> = {
   credits_issued: "Créditos emitidos",
   credits_consumed: "Créditos consumidos",
   credits_refunded: "Créditos reembolsados",
+  jobs_by_status: "Jobs por status",
+  providers: "Provedores",
 };
 
 export function labelFor(key: string) {
@@ -64,13 +66,13 @@ export function MetricsGrid({ data, skip = [] }: { data: Record<string, unknown>
       {nested.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2">
           {nested.map(([k, v]) => (
-            <Card key={k} className="p-5">
+            <Card key={k} className="min-w-0 p-5">
               <p className="mb-3 text-sm font-medium">{labelFor(k)}</p>
               <dl className="space-y-1 text-sm">
                 {Object.entries(v as Record<string, unknown>).map(([ik, iv]) => (
                   <div key={ik} className="flex justify-between gap-3 border-b border-line/50 py-1 last:border-0">
                     <dt className="text-fg-muted">{ik}</dt>
-                    <dd className="text-right">{typeof iv === "object" && iv !== null ? JSON.stringify(iv) : formatMetric(k, iv)}</dd>
+                    <dd className="min-w-0 text-right [overflow-wrap:anywhere]">{typeof iv === "object" && iv !== null ? Object.entries(iv).map(([a, b]) => `${a}: ${String(b)}`).join(" · ") : formatMetric(k, iv)}</dd>
                   </div>
                 ))}
               </dl>

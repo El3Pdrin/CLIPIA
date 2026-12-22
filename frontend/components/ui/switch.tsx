@@ -21,11 +21,11 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-line transition-colors disabled:opacity-50",
-        checked ? "bg-brand" : "bg-bg2",
+        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-line transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 disabled:opacity-50",
+        checked ? "border-brand bg-brand" : "bg-card-2",
       )}
     >
-      <span className={cn("inline-block size-4 rounded-full bg-white shadow transition-transform", checked ? "translate-x-6" : "translate-x-1")} />
+      <span className={cn("inline-block size-4 rounded-full shadow transition-transform", checked ? "translate-x-6 bg-on-brand" : "translate-x-1 bg-fg-muted")} />
     </button>
   );
 }

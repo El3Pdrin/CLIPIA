@@ -44,7 +44,7 @@ export function PackagesGrid({
               <h3 className="text-lg font-semibold">{p.name}</h3>
               <p className="mt-1 text-sm text-fg-muted">{formatCredits(p.credits)}</p>
             </div>
-            <p className="text-3xl font-bold tracking-tight">{formatBRL(p.price_cents)}</p>
+            <p className="text-[30px] font-semibold tracking-[-0.03em]">{formatBRL(p.price_cents)}</p>
             <ul className="flex flex-col gap-2 text-sm text-fg-muted">
               <li className="flex items-center gap-2">
                 <Check className="size-4 text-brand-light" /> {formatBRL(Math.round(p.price_cents / p.credits))} por crédito

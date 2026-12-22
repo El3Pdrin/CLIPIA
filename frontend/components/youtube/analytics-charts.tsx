@@ -2,9 +2,9 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** Paleta validada (escuro, superfície #171522): violeta = série principal / ganhos; laranja = perdas. */
-export const C_MAIN = "#8b5cf6";
-export const C_ALT = "#ea7a2a";
+/** Paleta validada (escuro, superfície #151515): verde = série principal / ganhos; magenta = perdas. */
+export const C_MAIN = "#a3c400";
+export const C_ALT = "#ff168a";
 
 type Pt = { key: string; label: string; value: number | null };
 
@@ -85,7 +85,7 @@ export function LineChart({ points, format, height = 180, yLabel }: { points: Pt
   );
 }
 
-/** Barras divergentes: ganhos acima (violeta), perdas abaixo (laranja). */
+/** Barras divergentes: ganhos acima (verde), perdas abaixo (magenta). */
 export function DivergingBars({ items, height = 160 }: { items: { key: string; label: string; up: number | null; down: number | null }[]; height?: number }) {
   const [hover, setHover] = React.useState<number | null>(null);
   const max = niceMax(Math.max(...items.map((i) => Math.max(i.up ?? 0, i.down ?? 0)), 0));

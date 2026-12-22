@@ -41,7 +41,7 @@ export default function MetricsPage() {
                   type="button"
                   aria-pressed={days === r}
                   onClick={() => setDays(r)}
-                  className={cn("rounded-lg px-3 py-1 text-sm", days === r ? "bg-brand/25 text-fg" : "text-fg-muted hover:text-fg")}
+                  className={cn("rounded-lg px-3 py-1 text-sm", days === r ? "bg-line text-fg" : "text-fg-muted hover:text-fg")}
                 >
                   {r} dias
                 </button>

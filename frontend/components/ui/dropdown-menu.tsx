@@ -16,7 +16,7 @@ export const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       align={align}
-      className={cn("menu-content z-50 min-w-[12rem] overflow-hidden rounded-xl border border-line bg-bg2 p-1 text-fg shadow-2xl shadow-black/40", className)}
+      className={cn("menu-content z-50 min-w-[12rem] overflow-hidden rounded-xl border border-line bg-card p-1.5 text-fg shadow-2xl shadow-black/60", className)}
       {...props}
     />
   </DM.Portal>
@@ -30,7 +30,7 @@ export const DropdownMenuItem = React.forwardRef<
   <DM.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-sm outline-none focus:bg-card data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4",
+      "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-sm outline-none transition-colors focus:bg-line/70 [&_svg]:text-fg-muted focus:[&_svg]:text-brand data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4",
       className,
     )}
     {...props}
@@ -42,5 +42,5 @@ export function DropdownMenuLabel({ className, ...props }: React.HTMLAttributes<
   return <div className={cn("px-2.5 py-2 text-xs font-medium text-fg-muted", className)} {...props} />;
 }
 export function DropdownMenuSeparator({ className }: { className?: string }) {
-  return <DM.Separator className={cn("my-1 h-px bg-line", className)} />;
+  return <DM.Separator className={cn("my-1 h-px bg-line-soft", className)} />;
 }

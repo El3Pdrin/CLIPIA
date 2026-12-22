@@ -342,7 +342,7 @@ export default function EstilosPage() {
       <style>{"@keyframes stylepulse{0%{filter:none}50%{filter:hue-rotate(18deg) brightness(1.12)}}"}</style>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Estilos de Edição</h1>
+          <h1 className="page-title">Estilos de Edição</h1>
           <p className="text-sm text-fg-muted">Cada estilo é uma configuração completa de produção. Aplique a um molde para usar nos seus vídeos.</p>
         </div>
         <NewCustomStyle disabled={custom.length >= max_custom} />
@@ -350,7 +350,7 @@ export default function EstilosPage() {
 
       {custom.length > 0 && (
         <section>
-          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand-light"><Sparkles className="size-4" />Meus estilos</h2>
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-medium text-fg-muted text-brand-light"><Sparkles className="size-4" />Meus estilos</h2>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {custom.map((s) => (
               <StyleCard key={s.key} style={s}>
@@ -363,7 +363,7 @@ export default function EstilosPage() {
       )}
 
       <section>
-        <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand-light"><Palette className="size-4" />Biblioteca</h2>
+        <h2 className="mb-3 flex items-center gap-2 text-sm font-medium text-fg-muted text-brand-light"><Palette className="size-4" />Biblioteca</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {builtin.map((s) => <StyleCard key={s.key} style={s} />)}
         </div>

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorAlert } from "@/components/api-error";
 import { usePublications } from "@/hooks/use-youtube";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, parseUtc } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Publication } from "@/lib/types";
 
@@ -42,7 +42,7 @@ export default function CalendarioPage() {
   const items = React.useMemo(() => {
     const all = new Map<string, Publication>();
     for (const p of [...(queue.data?.items ?? []), ...(history.data?.items ?? [])]) if (when(p) && p.status in GROUP_OF) all.set(p.id, p);
-    return [...all.values()].sort((a, b) => +new Date(when(a)!) - +new Date(when(b)!));
+    return [...all.values()].sort((a, b) => +parseUtc(when(a)!) - +parseUtc(when(b)!));
   }, [queue.data, history.data]);
   const counts = React.useMemo(() => {
     const c: Record<Group, number> = { agendado: 0, publicado: 0, pendente: 0, falha: 0 };
@@ -52,7 +52,7 @@ export default function CalendarioPage() {
   const visible = React.useMemo(() => (filter === "todos" ? items : items.filter((p) => GROUP_OF[p.status] === filter)), [items, filter]);
   const byDay = React.useMemo(() => {
     const m = new Map<string, Publication[]>();
-    for (const p of visible) { const k = dayKey(new Date(when(p)!)); m.set(k, [...(m.get(k) ?? []), p]); }
+    for (const p of visible) { const k = dayKey(parseUtc(when(p)!)); m.set(k, [...(m.get(k) ?? []), p]); }
     return m;
   }, [visible]);
 
@@ -63,7 +63,7 @@ export default function CalendarioPage() {
     return n >= 1 && n <= days ? new Date(cursor.getFullYear(), cursor.getMonth(), n) : null;
   });
   const today = dayKey(new Date());
-  const upcoming = visible.filter((p) => p.status !== "published" && new Date(when(p)!) >= new Date()).slice(0, 8);
+  const upcoming = visible.filter((p) => p.status !== "published" && parseUtc(when(p)!) >= new Date()).slice(0, 8);
   const list = selected ? byDay.get(selected) ?? [] : upcoming;
   const loading = queue.isLoading || history.isLoading;
   const move = (k: number) => { setSelected(null); setCursor((c) => new Date(c.getFullYear(), c.getMonth() + k, 1)); };
@@ -72,7 +72,7 @@ export default function CalendarioPage() {
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Calendário de Publicações</h1>
+          <h1 className="page-title">Calendário de Publicações</h1>
           <p className="mt-1 text-sm text-fg-muted">Suas publicações do Estúdio YouTube: agendadas, pendentes, publicadas e com falha.</p>
         </div>
         <Button asChild variant="outline"><Link href="/app/youtube/publicacoes"><PlaySquare className="size-4" /> Gerenciar publicações</Link></Button>
@@ -82,7 +82,7 @@ export default function CalendarioPage() {
         {(["todos", "agendado", "pendente", "publicado", "falha"] as const).map((g) => (
           <button key={g} type="button" onClick={() => { setFilter(g); setSelected(null); }} aria-pressed={filter === g}
             className={cn("flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-              filter === g ? "bg-brand/20 text-fg ring-brand/50" : "bg-card text-fg-muted ring-line hover:text-fg")}>
+              filter === g ? "bg-line text-fg ring-brand/60" : "bg-card text-fg-muted ring-line hover:text-fg")}>
             {g !== "todos" && <span className={cn("size-2 rounded-full", GROUPS[g].dot)} />}
             {g === "todos" ? "Todos" : GROUPS[g].label}
             <span className="tabular-nums text-fg-muted">{g === "todos" ? items.length : counts[g]}</span>
@@ -97,7 +97,7 @@ export default function CalendarioPage() {
             <p className="font-semibold first-letter:uppercase">{cursor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</p>
             <Button variant="ghost" size="icon" onClick={() => move(1)} aria-label="Próximo mês"><ChevronRight className="size-4" /></Button>
           </div>
-          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium uppercase tracking-wide text-fg-muted">
+          <div className="grid grid-cols-7 gap-1 text-center text-xs text-fg-subtle">
             {WEEK.map((w) => <span key={w} className="py-1">{w}</span>)}
           </div>
           {loading ? <Skeleton className="mt-1 h-72" /> : (
@@ -109,8 +109,8 @@ export default function CalendarioPage() {
                 return (
                   <button key={i} type="button" onClick={() => setSelected(selected === k ? null : k)} aria-pressed={selected === k}
                     aria-label={`${d.toLocaleDateString("pt-BR")}: ${evs.length} publicação(ões)`}
-                    className={cn("flex min-h-14 flex-col items-center gap-1 rounded-xl border p-1.5 text-sm transition-all duration-200 sm:min-h-20 sm:items-start",
-                      selected === k ? "border-brand bg-brand/15" : "border-transparent hover:border-line hover:bg-card-2",
+                    className={cn("flex min-h-14 flex-col items-center gap-1 rounded-[10px] border p-1.5 text-sm transition-all duration-200 sm:min-h-20 sm:items-start",
+                      selected === k ? "border-brand bg-card-2" : "border-line-soft bg-bg2 hover:border-[#3a3a3a] hover:bg-card-2",
                       k === today && "ring-1 ring-brand-light/60")}>
                     <span className={cn("text-xs tabular-nums", k === today ? "font-semibold text-brand-light" : "text-fg-muted")}>{d.getDate()}</span>
                     {evs.length > 0 && (
@@ -132,7 +132,7 @@ export default function CalendarioPage() {
         </section>
 
         <section className="animate-fade-up min-w-0" style={{ "--i": 1 } as React.CSSProperties}>
-          <h2 className="mb-3 text-lg font-semibold">
+          <h2 className="mb-3 text-[19px] font-semibold tracking-tight">
             {selected ? new Date(cursor.getFullYear(), cursor.getMonth(), Number(selected.split("-")[2])).toLocaleDateString("pt-BR", { day: "numeric", month: "long" }) : "Próximas publicações"}
           </h2>
           {loading ? <Skeleton className="h-40" /> : !list.length ? (

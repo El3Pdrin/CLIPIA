@@ -34,7 +34,7 @@ function Feed() {
   return (
     <>
       <div className="sticky top-16 z-20 -mx-4 mb-6 overflow-x-auto [scrollbar-width:none] bg-bg/90 px-4 py-3 backdrop-blur lg:-mx-8 lg:px-8">
-        <div className="flex gap-2" role="tablist" aria-label="Filtros do feed">
+        <div className="flex gap-2 lg:flex-wrap" role="tablist" aria-label="Filtros do feed">
           {FILTERS.map(([v, l]) => (
             <button
               key={v}
@@ -43,7 +43,7 @@ function Feed() {
               onClick={() => setFilter(v)}
               className={cn(
                 "shrink-0 rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-                filter === v ? "border-brand bg-brand/20 text-fg" : "border-line text-fg-muted hover:bg-card hover:text-fg",
+                filter === v ? "border-brand bg-card-2 text-fg" : "border-line text-fg-muted hover:bg-card hover:text-fg",
               )}
             >
               {l}
@@ -120,7 +120,7 @@ function CommunityView() {
             <t.icon className="size-4" />
             {t.label}
             {!!t.badge && (
-              <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white" aria-label={`${t.badge} não lidas`}>
+              <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold leading-none text-on-brand" aria-label={`${t.badge} não lidas`}>
                 {t.badge > 99 ? "99+" : t.badge}
               </span>
             )}

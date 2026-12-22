@@ -34,7 +34,7 @@ export function SubscriptionPanel() {
   const current = sub.data && sub.data.status !== "canceled" ? sub.data : null;
   return (
     <section className="mb-10">
-      <h2 className="mb-1 flex items-center gap-2 text-lg font-semibold">
+      <h2 className="mb-1 flex items-center gap-2 text-[19px] font-semibold tracking-tight">
         <Crown className="size-5 text-brand-light" /> Assinatura
       </h2>
       <p className="mb-4 text-sm text-fg-muted">
@@ -62,7 +62,7 @@ function CurrentPlan({ sub }: { sub: Subscription }) {
   const target = sub.pending_plan?.id ?? sub.plan_id;
   return (
     <Card className="relative overflow-hidden p-6">
-      <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full bg-brand/20 blur-3xl" />
+      <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full bg-brand/[0.06] blur-3xl" />
       <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -263,14 +263,14 @@ function PlansGrid() {
     </div>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {plans.data?.map((p) => (
-        <Card key={p.id} className={cn("relative flex flex-col p-5", p.id === best && "border-brand/60 shadow-lg shadow-brand/10")}>
+        <Card key={p.id} className={cn("relative flex flex-col p-5", p.id === best && "border-brand/60 bg-card-2")}>
           {p.id === best && (
-            <Badge className="absolute -top-2.5 left-5">
+            <Badge className="absolute -top-2.5 left-5 border-brand bg-brand font-semibold text-on-brand">
               <Sparkles className="size-3" /> {p.recommended ? "Recomendado" : "Selecionado"}
             </Badge>
           )}
           <p className="font-semibold">{p.name}</p>
-          <p className="mt-2 text-3xl font-bold">
+          <p className="mt-2 whitespace-nowrap text-[30px] font-semibold tracking-[-0.03em]">
             {cycle === "annual" && p.annual_price_label ? p.annual_price_label : p.price_label}
             <span className="text-sm font-normal text-fg-muted">/{cycle === "annual" ? "ano" : "mês"}</span>
           </p>
@@ -279,7 +279,7 @@ function PlansGrid() {
               Equivale a {p.annual_monthly_equivalent_label}/mês · economia de {formatBRL(p.annual_savings_cents ?? 0)}
             </p>
           )}
-          <p className="mt-1 text-sm text-brand-light">{formatCredits(p.monthly_credits)} todo mês</p>
+          <p className="mt-1.5 text-sm font-medium text-fg">{formatCredits(p.monthly_credits)} todo mês</p>
           <PlanTools plan={p} />
           <ul className="mt-4 flex-1 space-y-2 text-sm text-fg-muted">
             {p.features.map((f) => (
@@ -428,7 +428,7 @@ function PendingUpgrade({ sub }: { sub: Subscription }) {
   }, [status, qc]);
   const isMock = sub.is_test || sub.provider === "mock";
   return (
-    <div className="mt-3 rounded-xl border border-brand/30 bg-brand/10 p-3 text-sm">
+    <div className="mt-3 rounded-xl border border-brand/30 bg-card-2 p-3 text-sm">
       <p className="flex items-center gap-1.5 font-medium">
         <ArrowUpCircle className="size-4 text-brand-light" /> Upgrade para o plano {u.plan_name} aguardando pagamento ({u.price_label})
       </p>

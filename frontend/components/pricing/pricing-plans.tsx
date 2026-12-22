@@ -13,7 +13,7 @@ import { formatBRL, formatCredits, formatNumber } from "@/lib/format";
 import type { BillingCycle, FreePlan, Plan } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const CARD = "relative flex flex-col rounded-3xl border p-6 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1";
+const CARD = "relative flex flex-col rounded-[20px] border p-6 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-0.5";
 
 function planHref(id: string, cycle: BillingCycle) {
   return `/app/creditos?plano=${id}&ciclo=${cycle}`;
@@ -21,18 +21,18 @@ function planHref(id: string, cycle: BillingCycle) {
 
 function Feature({ children, pending }: { children: React.ReactNode; pending?: boolean }) {
   return (
-    <li className={cn("flex items-start gap-3", pending ? "text-[#A5A0AA]" : "text-white/90")}>
+    <li className={cn("flex items-start gap-3", pending ? "text-fg-muted" : "text-white/90")}>
       <span
         className={cn(
           "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full ring-1",
-          pending ? "bg-white/[0.03] ring-white/10" : "bg-[#7628D9]/25 ring-[#963FFF]/50",
+          pending ? "bg-white/[0.03] ring-white/10" : "bg-brand/10 ring-brand/40",
         )}
       >
-        {pending ? <Clock className="size-3 text-[#A5A0AA]" /> : <Check className="size-3 text-[#B77AFF]" />}
+        {pending ? <Clock className="size-3 text-fg-muted" /> : <Check className="size-3 text-brand" />}
       </span>
       <span>
         {children}
-        {pending && <span className="ml-1 text-[11px] uppercase tracking-wide text-[#A5A0AA]/80">(em breve)</span>}
+        {pending && <span className="ml-1 text-[11px] uppercase tracking-wide text-fg-muted/80">(em breve)</span>}
       </span>
     </li>
   );
@@ -43,10 +43,10 @@ function CtaLink({ href, highlight, children }: { href: string; highlight?: bool
     <Link
       href={href}
       className={cn(
-        "mt-7 inline-flex h-11 items-center justify-center rounded-xl text-sm font-semibold transition-[filter,background-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B77AFF]",
+        "mt-7 inline-flex h-11 items-center justify-center rounded-xl text-sm font-semibold transition-[filter,background-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
         highlight
-          ? "bg-gradient-to-r from-[#7628D9] to-[#963FFF] text-white shadow-[0_8px_30px_-8px_#963FFF] hover:brightness-110"
-          : "border border-[#25113D] bg-[#15101D] text-white hover:border-[#7628D9]",
+          ? "bg-brand text-on-brand hover:bg-brand-2"
+          : "border border-line bg-card text-white hover:border-[#3a3a3a]",
       )}
     >
       {children}
@@ -56,13 +56,13 @@ function CtaLink({ href, highlight, children }: { href: string; highlight?: bool
 
 function FreeCard({ plan }: { plan: FreePlan }) {
   return (
-    <div className={cn(CARD, "border-[#25113D] bg-[#0D0912] hover:border-[#7628D9]/60")}>
-      <p className="text-sm font-medium text-[#B77AFF]">{plan.name}</p>
-      <p className="mt-4 flex items-baseline gap-1">
-        <span className="text-4xl font-semibold tracking-tight text-white">{plan.price_label}</span>
+    <div className={cn(CARD, "border-line bg-bg2 hover:border-[#3a3a3a]")}>
+      <p className="text-[17px] font-semibold text-white">{plan.name}</p>
+      <p className="mt-4 flex flex-wrap items-baseline gap-x-1">
+        <span className="whitespace-nowrap text-4xl font-semibold tracking-[-0.035em] text-white xl:text-[30px]">{plan.price_label}</span>
       </p>
-      <p className="mt-1 text-sm text-[#A5A0AA]">{formatCredits(plan.welcome_credits)} de boas-vindas, uma única vez</p>
-      <div className="my-6 h-px bg-gradient-to-r from-transparent via-[#25113D] to-transparent" />
+      <p className="mt-1 text-sm text-fg-muted">{formatCredits(plan.welcome_credits)} de boas-vindas, uma única vez</p>
+      <div className="my-6 h-px bg-gradient-to-r from-transparent via-line to-transparent" />
       <ul className="flex-1 space-y-3 text-sm">
         {plan.features.map((f) => <Feature key={f}>{f}</Feature>)}
         {plan.pending.map((f) => <Feature key={f} pending>{f}</Feature>)}
@@ -80,23 +80,23 @@ function PlanCard({ plan, cycle }: { plan: Plan; cycle: BillingCycle }) {
       className={cn(
         CARD,
         hl
-          ? "border-[#963FFF]/70 bg-gradient-to-b from-[#25113D] to-[#0D0912] shadow-[0_0_60px_-18px_#963FFF]"
-          : "border-[#25113D] bg-[#0D0912] hover:border-[#7628D9]/60",
+          ? "border-brand/60 bg-card-2 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)]"
+          : "border-line bg-bg2 hover:border-[#3a3a3a]",
       )}
     >
       {hl && (
-        <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gradient-to-r from-[#7628D9] to-[#963FFF] px-3 py-1 text-[11px] font-semibold text-white">
+        <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-brand px-3 py-1 text-[11px] font-semibold text-on-brand">
           Recomendado
         </span>
       )}
-      <p className="text-sm font-medium text-[#B77AFF]">{plan.name}</p>
-      <p className="mt-4 flex items-baseline gap-1">
-        <span className="text-4xl font-semibold tracking-tight text-white">
+      <p className="text-[17px] font-semibold text-white">{plan.name}</p>
+      <p className="mt-4 flex flex-wrap items-baseline gap-x-1">
+        <span className="whitespace-nowrap text-4xl font-semibold tracking-[-0.035em] text-white xl:text-[30px]">
           {annual ? plan.annual_monthly_equivalent_label : plan.price_label}
         </span>
-        <span className="text-sm text-[#A5A0AA]">/mês</span>
+        <span className="text-sm text-fg-muted">/mês</span>
       </p>
-      <p className="mt-1 min-h-10 text-sm text-[#A5A0AA]">
+      <p className="mt-1 min-h-10 text-sm text-fg-muted">
         {annual ? (
           <>
             {plan.annual_price_label} cobrados por ano ·{" "}
@@ -107,7 +107,7 @@ function PlanCard({ plan, cycle }: { plan: Plan; cycle: BillingCycle }) {
         )}
       </p>
       <p className="mt-2 text-sm font-medium text-white">{formatCredits(plan.monthly_credits)} por mês</p>
-      <div className="my-6 h-px bg-gradient-to-r from-transparent via-[#25113D] to-transparent" />
+      <div className="my-6 h-px bg-gradient-to-r from-transparent via-line to-transparent" />
       <ul className="flex-1 space-y-3 text-sm">
         {plan.features.map((f) => <Feature key={f}>{f}</Feature>)}
         {(plan.pending ?? []).map((f) => <Feature key={f} pending>{f}</Feature>)}
@@ -119,7 +119,9 @@ function PlanCard({ plan, cycle }: { plan: Plan; cycle: BillingCycle }) {
   );
 }
 
-export function PricingCards({ cycle, onCycle }: { cycle: BillingCycle; onCycle: (c: BillingCycle) => void }) {
+/** `hideFree`: só os planos pagos (para quem já tem conta gratuita). */
+export function PricingCards({ cycle, onCycle, hideFree }: { cycle: BillingCycle; onCycle: (c: BillingCycle) => void; hideFree?: boolean }) {
+  const cols = hideFree ? "xl:grid-cols-4" : "xl:grid-cols-5";
   const plans = usePlans();
   const free = useFreePlan();
   const discount = Math.round(plans.data?.find((p) => p.annual_discount_percent)?.annual_discount_percent ?? 15);
@@ -127,18 +129,18 @@ export function PricingCards({ cycle, onCycle }: { cycle: BillingCycle; onCycle:
     <div>
       <BillingToggle value={cycle} onChange={onCycle} discount={discount} className="mb-10" />
       {plans.isLoading || free.isLoading ? (
-        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-[460px] rounded-3xl" />
+        <div className={cn("grid gap-5 md:grid-cols-2", cols)}>
+          {Array.from({ length: hideFree ? 4 : 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-[460px] rounded-[20px]" />
           ))}
         </div>
       ) : plans.isError || !plans.data?.length ? (
-        <p className="rounded-2xl border border-[#25113D] bg-[#0D0912] p-6 text-center text-sm text-[#A5A0AA]">
+        <p className="rounded-2xl border border-line bg-bg2 p-6 text-center text-sm text-fg-muted">
           Não foi possível carregar os planos agora. Tente novamente em instantes.
         </p>
       ) : (
-        <div className="grid items-stretch gap-5 pt-3 md:grid-cols-2 xl:grid-cols-5">
-          {free.data && <FreeCard plan={free.data} />}
+        <div className={cn("grid items-stretch gap-5 pt-3 md:grid-cols-2", cols)}>
+          {!hideFree && free.data && <FreeCard plan={free.data} />}
           {plans.data.map((p) => <PlanCard key={p.id} plan={p} cycle={cycle} />)}
         </div>
       )}
@@ -174,15 +176,15 @@ function ComparisonTable({ cycle }: { cycle: BillingCycle }) {
     })),
   ];
   return (
-    <div className="overflow-x-auto rounded-3xl border border-[#25113D] bg-[#0D0912]">
+    <div className="overflow-x-auto rounded-[20px] border border-line bg-bg2">
       <table className="w-full min-w-[720px] text-sm">
         <caption className="sr-only">Comparação de planos</caption>
         <thead>
-          <tr className="border-b border-[#25113D] text-left">
-            <th scope="col" className="p-4 font-medium text-[#A5A0AA]">Recurso</th>
+          <tr className="border-b border-line text-left">
+            <th scope="col" className="p-4 font-medium text-fg-muted">Recurso</th>
             <th scope="col" className="p-4 font-semibold text-white">{free.data?.name ?? "Gratuito"}</th>
             {plans.data.map((p) => (
-              <th key={p.id} scope="col" className={cn("p-4 font-semibold", p.recommended ? "text-[#B77AFF]" : "text-white")}>
+              <th key={p.id} scope="col" className={cn("p-4 font-semibold", p.recommended ? "text-brand" : "text-white")}>
                 {p.name}
               </th>
             ))}
@@ -190,8 +192,8 @@ function ComparisonTable({ cycle }: { cycle: BillingCycle }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.label} className="border-b border-[#25113D]/60 last:border-0">
-              <th scope="row" className="p-4 text-left font-normal text-[#A5A0AA]">{r.label}</th>
+            <tr key={r.label} className="border-b border-line/60 last:border-0">
+              <th scope="row" className="p-4 text-left font-normal text-fg-muted">{r.label}</th>
               <td className="p-4 text-white/90">{r.free}</td>
               {plans.data.map((p) => (
                 <td key={p.id} className="p-4 text-white/90">{r.get(p)}</td>
@@ -210,11 +212,11 @@ function AddonPackages() {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {pkgs.map((k) => (
-        <div key={k.id} className="rounded-2xl border border-[#25113D] bg-[#0D0912] p-5">
-          <p className="text-sm font-medium text-[#B77AFF]">{k.name}</p>
+        <div key={k.id} className="rounded-2xl border border-line bg-bg2 p-5">
+          <p className="text-sm font-medium text-brand">{k.name}</p>
           <p className="mt-2 text-2xl font-semibold text-white">{formatCredits(k.credits)}</p>
           <p className="mt-1 text-sm text-white/90">{k.price_label}</p>
-          <p className="mt-1 text-xs text-[#A5A0AA]">{formatBRL(Math.round(k.price_per_credit_cents))} por crédito</p>
+          <p className="mt-1 text-xs text-fg-muted">{formatBRL(Math.round(k.price_per_credit_cents))} por crédito</p>
         </div>
       ))}
     </div>
@@ -248,13 +250,13 @@ function ConsumptionTable() {
     ["AI Video 3D", "Variável: orçamento exibido antes de gerar"],
   ];
   return (
-    <div className="overflow-hidden rounded-3xl border border-[#25113D] bg-[#0D0912]">
+    <div className="overflow-hidden rounded-[20px] border border-line bg-bg2">
       <table className="w-full text-sm">
         <caption className="sr-only">Consumo de créditos por ferramenta</caption>
         <tbody>
           {rows.map(([k, v]) => (
-            <tr key={k} className="border-b border-[#25113D]/60 last:border-0">
-              <th scope="row" className="p-3.5 text-left font-normal text-[#A5A0AA]">{k}</th>
+            <tr key={k} className="border-b border-line/60 last:border-0">
+              <th scope="row" className="p-3.5 text-left font-normal text-fg-muted">{k}</th>
               <td className="p-3.5 text-right text-white/90">{v}</td>
             </tr>
           ))}
@@ -313,7 +315,7 @@ export function PricingFull() {
       </section>
       <section aria-labelledby="adicionais">
         <h2 id="adicionais" className="text-center text-2xl font-semibold">Pacotes adicionais</h2>
-        <p className="mx-auto mb-6 mt-2 max-w-xl text-center text-sm text-[#A5A0AA]">
+        <p className="mx-auto mb-6 mt-2 max-w-xl text-center text-sm text-fg-muted">
           Para assinantes que precisam de mais créditos. Liberados após a confirmação do pagamento.
         </p>
         <AddonPackages />

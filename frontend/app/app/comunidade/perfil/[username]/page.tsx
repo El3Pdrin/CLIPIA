@@ -9,7 +9,7 @@ import { ErrorAlert } from "@/components/api-error";
 import { toast } from "@/components/ui/toast";
 import { InfinitePosts } from "@/components/community/infinite-posts";
 import { UserAvatar } from "@/components/community/user-avatar";
-import { formatCompact } from "@/components/community/time-ago";
+import { formatCompact, parseUtc } from "@/components/community/time-ago";
 import { useFollow, useProfile, useProfilePosts } from "@/hooks/use-community";
 
 export default function ProfilePage() {
@@ -25,16 +25,16 @@ export default function ProfilePage() {
       {profile.isLoading && <Skeleton className="h-52" />}
       {p && (
         <Card className="relative mb-8 overflow-hidden p-6">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-r from-brand/30 via-brand-2/20 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-24 border-b border-line-soft bg-gradient-to-r from-card-2 to-bg-alt" />
           <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end">
             <UserAvatar name={p.name} url={p.avatar_url} className="size-24 text-2xl ring-4 ring-card" />
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-2xl font-semibold">{p.name}</h1>
+              <h1 className="truncate page-title">{p.name}</h1>
               <p className="text-sm text-fg-muted">@{p.username}</p>
               {p.bio && <p className="mt-2 max-w-2xl whitespace-pre-line text-sm">{p.bio}</p>}
               <p className="mt-2 flex items-center gap-1.5 text-xs text-fg-muted">
                 <CalendarDays className="size-3.5" /> Na CLIPIA desde{" "}
-                {new Date(p.joined_at).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}
+                {parseUtc(p.joined_at).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}
               </p>
             </div>
             {p.is_me ? (

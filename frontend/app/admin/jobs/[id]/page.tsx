@@ -85,7 +85,7 @@ export default function AdminJobDetailPage() {
             </CardContent>
           </Card>
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Logs</CardTitle>
               </CardHeader>
@@ -93,7 +93,7 @@ export default function AdminJobDetailPage() {
                 <JsonViewer data={j.logs ?? []} />
               </CardContent>
             </Card>
-            <Card>
+            <Card className="min-w-0">
               <CardHeader>
                 <CardTitle>Parâmetros e resultado</CardTitle>
               </CardHeader>

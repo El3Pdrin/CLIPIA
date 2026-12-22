@@ -55,7 +55,7 @@ export default function AdminUserDetailPage() {
             />
           </div>
           <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-            <Tabs defaultValue="tx">
+            <Tabs defaultValue="tx" className="min-w-0">
               <TabsList>
                 <TabsTrigger value="tx">Transações</TabsTrigger>
                 <TabsTrigger value="pay">Pagamentos</TabsTrigger>

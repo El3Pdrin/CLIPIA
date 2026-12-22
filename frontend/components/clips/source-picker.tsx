@@ -25,22 +25,22 @@ export function SourcePicker({ projectId, importJob }: { projectId: string; impo
   if (activeId) {
     return (
       <Card className="p-6">
-        <h2 className="mb-4 text-lg font-semibold">1. Importando seu vídeo</h2>
+        <h2 className="mb-4 text-[19px] font-semibold tracking-tight">1. Importando seu vídeo</h2>
         <JobTracker jobId={activeId} onDone={() => setTracking(null)} />
       </Card>
     );
   }
 
   return (
-    <Card className="p-6">
-      <h2 className="text-lg font-semibold">1. Adicione seu vídeo</h2>
+    <Card className="p-5 sm:p-8">
+      <h2 className="section-title">1. Adicione seu vídeo</h2>
       <p className="mt-1 text-sm text-fg-muted">Escolha de onde vem o vídeo longo que será transformado em cortes.</p>
       {importJob?.status === "failed" && (
         <div className="mt-4">
           <JobProgressView job={importJob} />
         </div>
       )}
-      <div className="mt-4 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Origem do vídeo">
+      <div className="mt-6 grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Origem do vídeo">
         {OPTIONS.map((o) => (
           <button
             key={o.id}
@@ -49,11 +49,11 @@ export function SourcePicker({ projectId, importJob }: { projectId: string; impo
             aria-checked={source === o.id}
             onClick={() => setSource(o.id)}
             className={cn(
-              "flex items-center gap-3 rounded-xl border p-3 text-left transition-colors",
-              source === o.id ? "border-brand bg-brand/15" : "border-line bg-bg2 hover:border-brand/50",
+              "flex items-center gap-3 rounded-xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+              source === o.id ? "border-brand bg-card-2" : "border-line bg-bg2 hover:border-[#3a3a3a]",
             )}
           >
-            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", source === o.id ? "bg-brand text-white" : "bg-card-2 text-brand-light")}>
+            <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", source === o.id ? "bg-brand text-on-brand" : "bg-card-2 text-fg-muted")}>
               <o.icon className="size-4" />
             </span>
             <span className="min-w-0">

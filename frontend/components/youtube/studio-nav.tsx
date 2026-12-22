@@ -38,7 +38,7 @@ function Item({ s, active, onNavigate, block }: { s: Section; active: boolean; o
     <Link href={s.href} onClick={onNavigate} aria-current={active ? "page" : undefined}
       className={cn("flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-light/60",
         block ? "w-full py-2.5 text-left" : "whitespace-nowrap",
-        active ? "bg-brand/20 text-fg ring-1 ring-brand/40" : "text-fg-muted hover:bg-card hover:text-fg")}>
+        active ? "bg-line text-fg" : "text-fg-muted hover:bg-card hover:text-fg")}>
       <s.icon className={cn("size-4 shrink-0", active && "text-brand-light")} />
       {s.label}
     </Link>
@@ -51,13 +51,13 @@ export function StudioNav() {
   const current = STUDIO_SECTIONS.find((s) => isActive(s, pathname)) ?? STUDIO_SECTIONS[0];
   const overview = STUDIO_SECTIONS[0];
   return (
-    <nav aria-label="Seções do Estúdio YouTube" className="border-b border-line pb-3">
+    <nav aria-label="Seções do Estúdio YouTube" className="border-b border-line-soft pb-4">
       {/* Desktop/notebook: grupos lado a lado, quebrando linha quando faltar espaço (nada escondido). */}
       <div className="hidden flex-wrap items-end gap-x-5 gap-y-3 md:flex">
         <Item s={overview} active={isActive(overview, pathname)} />
         {GROUPS.map((g) => (
           <div key={g} className="flex flex-col gap-1">
-            <span className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted/70">{g}</span>
+            <span className="px-2.5 text-[11px] font-medium text-fg-subtle">{g}</span>
             <div className="flex gap-1">
               {STUDIO_SECTIONS.filter((s) => s.group === g).map((s) => <Item key={s.href} s={s} active={isActive(s, pathname)} />)}
             </div>
@@ -67,7 +67,7 @@ export function StudioNav() {
       {/* Celular: seletor explícito com todas as seções agrupadas. */}
       <div className="md:hidden">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="studio-sections"
-          className="flex w-full items-center justify-between rounded-xl border border-line bg-card px-3 py-2.5 text-sm transition-colors hover:border-brand/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+          className="flex w-full items-center justify-between rounded-xl border border-line bg-card px-3 py-2.5 text-sm transition-colors hover:border-[#3a3a3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
           <span className="flex items-center gap-2">
             <current.icon className="size-4 text-brand-light" />
             <span className="text-fg-muted">Estúdio:</span> <span className="font-medium">{current.label}</span>
@@ -79,7 +79,7 @@ export function StudioNav() {
             <Item s={overview} active={isActive(overview, pathname)} onNavigate={() => setOpen(false)} block />
             {GROUPS.map((g) => (
               <div key={g}>
-                <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-fg-muted/70">{g}</p>
+                <p className="mb-1 px-2.5 text-[11px] font-medium text-fg-subtle">{g}</p>
                 <div className="grid grid-cols-2 gap-1">
                   {STUDIO_SECTIONS.filter((s) => s.group === g).map((s) => (
                     <Item key={s.href} s={s} active={isActive(s, pathname)} onNavigate={() => setOpen(false)} block />

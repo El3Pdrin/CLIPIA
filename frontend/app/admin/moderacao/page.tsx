@@ -108,7 +108,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       className={cn(
         "rounded-full border px-3 py-1 text-sm transition-colors",
-        active ? "border-brand bg-brand/20 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
+        active ? "border-brand bg-card-2 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
       )}
     >
       {children}

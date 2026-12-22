@@ -11,13 +11,14 @@ export default function PrivacyPage() {
         <h2>1. Dados coletados</h2>
         <ul>
           <li>Cadastro: nome, e-mail e senha (armazenada de forma criptografada).</li>
+          <li>Boas-vindas: tipo de uso, objetivos, ferramentas de interesse, principal dificuldade e, se você quiser informar, como nos conheceu. Exceto a origem, essas respostas podem ser alteradas em Configurações.</li>
           <li>Uso: projetos, vídeos enviados, roteiros, histórico de jobs e transações de créditos.</li>
           <li>Pagamentos: processados pelo provedor de pagamento; não armazenamos dados completos de cartão.</li>
         </ul>
       </section>
       <section>
         <h2>2. Finalidade</h2>
-        <p>Usamos os dados para operar o {BRAND}, processar seus vídeos com provedores de IA, prevenir fraudes, cumprir obrigações legais e oferecer suporte.</p>
+        <p>Usamos os dados para operar o {BRAND}, entender seus objetivos e personalizar sua experiência, processar seus vídeos com provedores de IA, prevenir fraudes, cumprir obrigações legais e oferecer suporte.</p>
       </section>
       <section>
         <h2>3. Compartilhamento</h2>

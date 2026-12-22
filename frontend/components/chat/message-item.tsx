@@ -157,7 +157,7 @@ export function MessageItem({
                 href={m.link_preview.url}
                 target="_blank"
                 rel="noopener noreferrer nofollow ugc"
-                className="mt-1.5 flex max-w-md overflow-hidden rounded-lg border border-line bg-card-2 hover:border-brand/50"
+                className="mt-1.5 flex max-w-md overflow-hidden rounded-lg border border-line bg-card-2 hover:border-[#3a3a3a]"
               >
                 {m.link_preview.image && (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -182,7 +182,7 @@ export function MessageItem({
                       aria-pressed={me}
                       className={cn(
                         "flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors",
-                        me ? "border-brand bg-brand/20" : "border-line bg-card-2 hover:border-brand/50",
+                        me ? "border-brand bg-card-2" : "border-line bg-card-2 hover:border-[#3a3a3a]",
                       )}
                     >
                       <span>{r.emoji}</span> {r.count}

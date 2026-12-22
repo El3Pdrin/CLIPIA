@@ -47,7 +47,7 @@ function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => vo
     <Card className="p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">
+          <h2 className="text-[19px] font-semibold tracking-tight">
             Pagamento {payment.method === "pix" ? "via Pix" : payment.method === "boleto" ? "por boleto" : "com cartão"}
           </h2>
           <p className="text-sm text-fg-muted">
@@ -88,7 +88,7 @@ function PaymentView({ initial, onClose }: { initial: Payment; onClose: () => vo
                   <p className="flex flex-wrap items-center gap-1.5 text-sm text-fg-muted">
                     <Loader2 className="size-4 animate-spin" /> Sua cobrança foi criada e o QR Code está sendo gerado.
                     {payment.checkout_url && (
-                      <a href={payment.checkout_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-violet-300 underline">
+                      <a href={payment.checkout_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand underline">
                         Pagar pela página segura <ExternalLink className="size-3.5" />
                       </a>
                     )}

@@ -63,7 +63,7 @@ export function Toaster() {
           <div
             key={t.id}
             role="status"
-            className="animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-line bg-bg2/95 p-4 shadow-2xl shadow-black/50 backdrop-blur"
+            className="animate-toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border border-line bg-card-2/95 p-4 shadow-2xl shadow-black/50 backdrop-blur"
           >
             <Icon className={cn("mt-0.5 size-5 shrink-0", colors[t.kind])} />
             <div className="flex-1 text-sm">

@@ -95,7 +95,7 @@ function Sel({ value, onChange, options }: { value: string; onChange: (v: string
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="rounded-2xl border border-line bg-card p-5">
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-brand-light">{title}</h2>
+      <h2 className="mb-4 text-sm font-medium text-fg-muted text-brand-light">{title}</h2>
       <div className="grid gap-4 sm:grid-cols-2">{children}</div>
     </section>
   );
@@ -173,7 +173,7 @@ function Preview({ d, cat }: { d: Draft; cat: TemplatesCatalog }) {
   const vertical = s.format === "vertical";
   return (
     <div className="space-y-4 rounded-2xl border border-line bg-card p-5 lg:sticky lg:top-6">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-brand-light">Prévia</h2>
+      <h2 className="text-sm font-medium text-fg-muted text-brand-light">Prévia</h2>
       <div className={`relative mx-auto overflow-hidden rounded-xl border border-line ${vertical ? "aspect-[9/16] w-40" : "aspect-video w-full"}`}
         style={{ background: `linear-gradient(135deg, ${s.palette[0] ?? "#070609"}, ${s.palette[1] ?? "#25113D"})` }}>
         <p className="absolute left-3 top-3 text-sm font-bold" style={{ fontFamily: s.typography.heading, color: s.palette[3] ?? "#fff" }}>
@@ -275,7 +275,7 @@ function Editor({ initial, cat, onClose }: { initial: Draft; cat: TemplatesCatal
                     return (
                       <button key={c.id} type="button" aria-pressed={on}
                         onClick={() => setD({ ...d, channel_ids: on ? d.channel_ids.filter((x) => x !== c.id) : [...d.channel_ids, c.id] })}
-                        className={`rounded-full border px-3 py-1 text-xs transition ${on ? "border-brand bg-brand/20 text-fg" : "border-line text-fg-muted hover:text-fg"}`}>
+                        className={`rounded-full border px-3 py-1 text-xs transition ${on ? "border-brand bg-card-2 text-fg" : "border-line text-fg-muted hover:text-fg"}`}>
                         {c.title}
                       </button>
                     );
@@ -321,7 +321,7 @@ function Editor({ initial, cat, onClose }: { initial: Draft; cat: TemplatesCatal
           </Section>
 
           <section className="rounded-2xl border border-line bg-card p-5">
-            <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-brand-light">Estrutura do roteiro</h2>
+            <h2 className="mb-1 text-sm font-medium text-fg-muted text-brand-light">Estrutura do roteiro</h2>
             <p className="mb-4 text-xs text-fg-muted">Ative as etapas e escreva instruções específicas para cada uma.</p>
             <div className="space-y-3">
               {d.script_structure.map((x) => (
@@ -423,7 +423,7 @@ export default function MoldesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Moldes</h1>
+          <h1 className="page-title">Moldes</h1>
           <p className="text-sm text-fg-muted">Presets de roteiro, narração, edição e identidade visual para reutilizar nos seus canais.</p>
         </div>
         <Button disabled={full} onClick={() => setEditing(fromTemplate(null, catalog))}><Plus className="mr-1.5 h-4 w-4" />Novo molde</Button>

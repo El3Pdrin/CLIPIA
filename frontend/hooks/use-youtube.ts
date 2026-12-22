@@ -1,6 +1,7 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, uploadFiles } from "@/lib/api";
+import { invalidateBalance } from "./use-credits";
 import type {
   IdeaSearchFilters,
   IdeaSearchResponse,
@@ -140,8 +141,10 @@ export function useDeleteIdea() {
 }
 
 export function useAnalyzeIdea() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Job>(`/youtube/ideas/${id}/analyze`, { method: "POST", idempotencyKey: true }),
+    onSuccess: () => invalidateBalance(qc),
   });
 }
 
@@ -187,8 +190,10 @@ export function useCreateCustomStyle() {
 }
 
 export function useAnalyzeStyle() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Job>(`/youtube/styles/custom/${id}/analyze`, { method: "POST", idempotencyKey: true }),
+    onSuccess: () => invalidateBalance(qc),
   });
 }
 
@@ -259,9 +264,11 @@ export function useProductionUpload(id: string) {
 }
 
 export function useStartProductionJob(id: string) {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ path, body }: { path: string; body?: unknown }) =>
       api<Job>(`/youtube/productions/${id}${path}`, { method: "POST", body, idempotencyKey: true }),
+    onSuccess: () => invalidateBalance(qc),
   });
 }
 
@@ -347,9 +354,15 @@ export function useBatches() {
 }
 
 export function useBatch(id: string | undefined) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["youtube", "batch", id],
-    queryFn: () => api<Batch>(`/youtube/batches/${id}`),
+    queryFn: async () => {
+      const prev = qc.getQueryData<Batch>(["youtube", "batch", id]);
+      const b = await api<Batch>(`/youtube/batches/${id}`);
+      if (prev && JSON.stringify(prev.counts) !== JSON.stringify(b.counts)) invalidateBalance(qc); // cada vídeo do lote consome créditos
+      return b;
+    },
     enabled: !!id,
     refetchInterval: (q) => (q.state.data && (q.state.data.status === "running" || q.state.data.counts.running > 0) ? 3000 : false),
   });
@@ -369,6 +382,6 @@ export function useBatchAction(id: string) {
     mutationFn: ({ path = "", method = "POST", body }: { path?: string; method?: "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown }) =>
       api<Batch>(`/youtube/batches/${id}${path}`, { method, body }),
     onSuccess: (b) => { if (b && typeof b === "object" && "items" in b) qc.setQueryData(["youtube", "batch", id], b); },
-    onSettled: () => { qc.invalidateQueries({ queryKey: ["youtube", "batches"] }); qc.invalidateQueries({ queryKey: ["youtube", "productions"] }); },
+    onSettled: () => { invalidateBalance(qc); qc.invalidateQueries({ queryKey: ["youtube", "batches"] }); qc.invalidateQueries({ queryKey: ["youtube", "productions"] }); },
   });
 }

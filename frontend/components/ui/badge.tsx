@@ -7,8 +7,8 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-brand/40 bg-brand/15 text-brand-light",
-        secondary: "border-line bg-bg2 text-fg-muted",
+        default: "border-brand/30 bg-brand/10 text-brand-light",
+        secondary: "border-line bg-card-2 text-fg-muted",
         success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
         warning: "border-amber-500/30 bg-amber-500/10 text-amber-300",
         destructive: "border-red-500/30 bg-red-500/10 text-red-300",

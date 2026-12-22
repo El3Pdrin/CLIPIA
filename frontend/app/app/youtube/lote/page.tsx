@@ -45,7 +45,7 @@ function NewBatch({ onCancel, max }: { onCancel: () => void; max: number }) {
   );
   return (
     <section className="space-y-5 rounded-2xl border border-line bg-card p-5">
-      <h2 className="text-lg font-semibold">Novo lote</h2>
+      <h2 className="text-[19px] font-semibold tracking-tight">Novo lote</h2>
       <div className="space-y-1.5"><Label>Nome do lote</Label><Input value={name} maxLength={120} placeholder="Ex.: Curiosidades do Universo — semana 1" onChange={(e) => setName(e.target.value)} /></div>
       <BatchConfigFields value={cfg} onChange={setCfg} channelId={channel} onChannel={setChannel} />
       <div className="grid gap-5 lg:grid-cols-2">
@@ -87,7 +87,7 @@ export default function BatchesPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Produções em Lote</h1>
+          <h1 className="page-title">Produções em Lote</h1>
           <p className="mt-1 text-sm text-fg-muted">Produza vários vídeos de uma vez no modo automático. Cada vídeo é uma produção independente.</p>
         </div>
         {!creating && <Button onClick={() => setCreating(true)}><Plus className="size-4" />Novo lote</Button>}
@@ -107,7 +107,7 @@ export default function BatchesPage() {
           {q.data.items.map((b) => {
             const [label, variant] = BATCH_STATUS[b.status];
             return (
-              <Link key={b.id} href={`/app/youtube/lote/${b.id}`} className="rounded-2xl border border-line bg-card p-4 transition-colors hover:border-brand/50">
+              <Link key={b.id} href={`/app/youtube/lote/${b.id}`} className="rounded-2xl border border-line bg-card p-4 transition-colors hover:border-[#3a3a3a]">
                 <div className="flex items-start justify-between gap-2"><p className="font-semibold">{b.name}</p><Badge variant={variant}>{label}</Badge></div>
                 <p className="mt-1 text-xs text-fg-muted">{b.total} vídeo(s) · {b.counts.completed} concluído(s){b.counts.failed ? ` · ${b.counts.failed} com falha` : ""}{b.labels.channel ? ` · ${b.labels.channel}` : ""}</p>
                 <div className="mt-3 h-1.5 rounded-full bg-bg"><div className="h-1.5 rounded-full bg-brand" style={{ width: `${b.overall_progress}%` }} /></div>

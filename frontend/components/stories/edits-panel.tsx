@@ -108,7 +108,7 @@ export function EditsPanel({ projectId, scenes, onJobStarted }: { projectId: str
       )}
       {(quoteM.error || edit.error) && <ErrorAlert error={quoteM.error || edit.error} />}
       {quote ? (
-        <div className="rounded-xl border border-brand/40 bg-brand/10 p-4">
+        <div className="rounded-xl border border-brand/30 bg-card-2 p-4">
           <p className="flex items-center gap-2 font-semibold">
             <Coins className="size-4 text-brand-light" /> Custo: {formatCredits(quote.credits)}
           </p>

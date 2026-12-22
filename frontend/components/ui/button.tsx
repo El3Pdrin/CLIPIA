@@ -5,22 +5,22 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-medium transition-all duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-light/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-medium transition-all duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-light/60 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer",
   {
     variants: {
       variant: {
         default:
-          "bg-gradient-to-r from-brand to-brand-2 text-white shadow-lg shadow-brand/25 hover:-translate-y-px hover:shadow-brand/40 hover:brightness-110",
-        secondary: "bg-card text-fg border border-line hover:bg-line/60",
-        outline: "border border-line bg-transparent text-fg hover:bg-card",
-        ghost: "text-fg-muted hover:bg-card hover:text-fg",
+          "bg-brand font-semibold text-on-brand hover:bg-brand-2",
+        secondary: "bg-card-2 text-fg border border-line hover:border-[#3a3a3a] hover:bg-line/70",
+        outline: "border border-line bg-bg2 text-fg hover:border-[#3a3a3a] hover:bg-card-2",
+        ghost: "text-fg-muted hover:bg-card-2 hover:text-fg",
         destructive: "bg-red-600 text-white hover:bg-red-500",
         link: "text-brand-light underline-offset-4 hover:underline px-0",
       },
       size: {
         default: "h-10 px-4 py-2",
         sm: "h-8 rounded-lg px-3 text-xs",
-        lg: "h-12 rounded-2xl px-6 text-base",
+        lg: "h-12 rounded-xl px-6 text-[15px]",
         icon: "size-10",
       },
     },

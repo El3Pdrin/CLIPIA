@@ -55,7 +55,7 @@ export function RegisterForm() {
       </div>
       <div className="flex flex-col gap-2">
         <label className="flex items-start gap-2 text-sm text-fg-muted">
-          <input type="checkbox" className="mt-0.5 size-4 accent-[#7C3AED]" aria-label="Aceito os termos de uso" {...register("accept_terms")} />
+          <input type="checkbox" className="mt-0.5 size-4 accent-brand" aria-label="Aceito os termos de uso" {...register("accept_terms")} />
           <span>
             Li e aceito os{" "}
             <Link href="/termos" target="_blank" className="text-brand-light underline">

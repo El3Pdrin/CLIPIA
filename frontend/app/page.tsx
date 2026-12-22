@@ -22,8 +22,8 @@ const INSPIRE: { art: ArtVariant; tag: string; title: string; text: string; href
 
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-[#963FFF]/30 bg-[#25113D]/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B77AFF]">
-      <Sparkles className="size-3" />
+    <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 text-xs font-medium text-fg-muted">
+      <Sparkles className="size-3 text-brand" />
       {children}
     </span>
   );
@@ -33,7 +33,7 @@ function SecondaryLink({ href, children }: { href: string; children: React.React
   return (
     <Link
       href={href}
-      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-6 text-sm font-semibold text-white transition-colors hover:border-[#963FFF]/60 hover:bg-[#25113D]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B77AFF]"
+      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-6 text-sm font-semibold text-white transition-colors hover:border-[#3a3a3a] hover:bg-card-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
     >
       {children}
     </Link>
@@ -50,20 +50,20 @@ function Container({ id, className = "", children }: { id?: string; className?: 
 
 export default function LandingPage() {
   return (
-    <div className="min-h-dvh overflow-x-clip bg-[#070609] text-white antialiased selection:bg-[#7628D9]/60">
+    <div className="min-h-dvh overflow-x-clip bg-bg text-white antialiased selection:bg-brand selection:text-on-brand">
       <LandingHeader />
 
       <main>
         {/* 1–3. Hero centralizado + esfera luminosa + mockup */}
         <section id="inicio" className="relative scroll-mt-20 overflow-hidden">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_40%_at_50%_0%,rgba(118,40,217,0.22),transparent)]" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_40%_at_50%_0%,rgba(213,255,0,0.035),transparent)]" />
           <div className="relative mx-auto flex max-w-[1240px] flex-col items-center px-4 pt-16 text-center sm:pt-24 lg:px-8">
             <Eyebrow>Inteligência artificial para criadores</Eyebrow>
             <h1 className="mt-6 max-w-4xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
               Transforme suas ideias em{" "}
-              <span className="bg-gradient-to-r from-white via-[#D9BFFF] to-[#963FFF] bg-clip-text text-transparent">vídeos extraordinários.</span>
+              <span className="text-brand">vídeos extraordinários.</span>
             </h1>
-            <p className="mt-6 max-w-xl text-pretty text-base text-[#A5A0AA] sm:text-lg">
+            <p className="mt-6 max-w-xl text-pretty text-base text-fg-muted sm:text-lg">
               Crie clipes automaticamente e transforme suas ideias em animações 3D com inteligência artificial.
             </p>
             <div className="mt-9 flex flex-col gap-3 sm:flex-row">
@@ -77,10 +77,10 @@ export default function LandingPage() {
           <div className="relative mt-14 sm:mt-20">
             <GlowPlanet className="top-0 h-full" />
             <div className="relative mx-auto max-w-[1100px] px-4 pt-[22vw] sm:pt-[16vw] lg:px-8 lg:pt-[170px]">
-              <div className="absolute inset-x-[15%] top-[45%] h-1/2 rounded-full bg-[#7628D9]/30 blur-[100px]" aria-hidden="true" />
+              <div className="absolute inset-x-[15%] top-[45%] h-1/2 rounded-full bg-brand/[0.07] blur-[100px]" aria-hidden="true" />
               <HeroMockup className="relative" />
             </div>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#070609] to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-bg to-transparent" />
           </div>
         </section>
 
@@ -89,12 +89,12 @@ export default function LandingPage() {
           <div className="mx-auto max-w-2xl text-center">
             <Eyebrow>Conheça a plataforma</Eyebrow>
             <h2 className="mt-5 text-balance text-3xl font-semibold tracking-tight sm:text-5xl">Um estúdio completo, direto no navegador.</h2>
-            <p className="mt-4 text-[#A5A0AA]">
+            <p className="mt-4 text-fg-muted">
               Ferramentas, projetos e gerações em um só painel. Acompanhe cada etapa enquanto a IA trabalha por você.
             </p>
           </div>
           <div className="relative mt-12">
-            <div className="absolute inset-x-[10%] -top-10 h-40 rounded-full bg-[#7628D9]/20 blur-[90px]" aria-hidden="true" />
+            <div className="absolute inset-x-[10%] -top-10 h-40 rounded-full bg-brand/[0.07] blur-[90px]" aria-hidden="true" />
             <DemoMockup className="relative" />
           </div>
         </Container>
@@ -109,14 +109,14 @@ export default function LandingPage() {
               <h2 className="mt-5 text-balance text-3xl font-semibold leading-tight tracking-tight sm:text-5xl">
                 Ferramentas poderosas. Possibilidades ilimitadas.
               </h2>
-              <p className="mt-5 max-w-md text-[#A5A0AA]">
+              <p className="mt-5 max-w-md text-fg-muted">
                 Tudo o que você precisa para transformar suas ideias em conteúdos audiovisuais com inteligência artificial.
               </p>
               <ul className="mt-8 space-y-4">
                 {FEATURES.map((f) => (
                   <li key={f} className="flex items-center gap-3 text-[15px]">
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7628D9] to-[#963FFF] shadow-[0_0_16px_-2px_#963FFF]">
-                      <Check className="size-3.5 text-white" />
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand">
+                      <Check className="size-3.5 text-on-brand" />
                     </span>
                     {f}
                   </li>
@@ -128,27 +128,27 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <div className="relative overflow-hidden rounded-3xl border border-[#25113D] bg-gradient-to-br from-[#15101D] via-[#0D0912] to-[#070609] p-6 sm:p-8">
-              <div className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-[#7628D9]/30 blur-[90px]" />
+            <div className="relative overflow-hidden rounded-[20px] border border-line bg-gradient-to-br from-card via-bg2 to-bg p-6 sm:p-8">
+              <div className="pointer-events-none absolute -right-20 -top-20 size-80 rounded-full bg-brand/[0.07] blur-[90px]" />
               <div className="relative flex items-center justify-between">
                 <div>
-                  <p className="text-xs uppercase tracking-[0.14em] text-[#A5A0AA]">Gerando vídeo 3D</p>
+                  <p className="text-xs text-fg-muted">Gerando vídeo 3D</p>
                   <p className="mt-1 text-lg font-semibold">O Reino Perdido</p>
                 </div>
-                <span className="rounded-full border border-[#963FFF]/40 bg-[#25113D]/60 px-3 py-1 text-xs text-[#B77AFF]">Cena 4 de 6</span>
+                <span className="rounded-full border border-line bg-card px-3 py-1 text-xs text-brand">Cena 4 de 6</span>
               </div>
-              <Orb3D className="relative mx-auto my-4 w-full max-w-[380px] drop-shadow-[0_0_50px_rgba(150,63,255,0.45)]" />
+              <Orb3D className="relative mx-auto my-4 w-full max-w-[380px] " />
               <div className="relative grid grid-cols-3 gap-3" aria-hidden="true">
                 {(["fantasy", "creature", "city"] as ArtVariant[]).map((a, i) => (
-                  <div key={a} className="overflow-hidden rounded-xl border border-[#25113D]">
+                  <div key={a} className="overflow-hidden rounded-xl border border-line">
                     <div className="aspect-video">
                       <Art variant={a} label={`Cena ${i + 1}`} />
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-[#15101D]" aria-hidden="true">
-                <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-[#7628D9] to-[#B77AFF]" />
+              <div className="relative mt-4 h-1.5 overflow-hidden rounded-full bg-card" aria-hidden="true">
+                <div className="h-full w-2/3 rounded-full bg-brand" />
               </div>
             </div>
           </div>
@@ -160,7 +160,7 @@ export default function LandingPage() {
           <div className="mx-auto mb-12 max-w-2xl text-center">
             <Eyebrow>Planos</Eyebrow>
             <h2 className="mt-5 text-balance text-3xl font-semibold tracking-tight sm:text-5xl">Escolha seu plano e comece a criar.</h2>
-            <p className="mt-4 text-[#A5A0AA]">Uma única carteira de créditos para clipes e vídeos 3D. Cancele quando quiser.</p>
+            <p className="mt-4 text-fg-muted">Uma única carteira de créditos para clipes e vídeos 3D. Cancele quando quiser.</p>
           </div>
           <PlanCards />
 
@@ -181,17 +181,17 @@ export default function LandingPage() {
               <Link
                 key={c.tag}
                 href={c.href}
-                className="group relative block overflow-hidden rounded-3xl border border-[#25113D] bg-[#0D0912] transition-[border-color,box-shadow] duration-300 hover:border-[#7628D9]/70 hover:shadow-[0_0_50px_-14px_#963FFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B77AFF]"
+                className="group relative block overflow-hidden rounded-[20px] border border-line bg-bg2 transition-[border-color,box-shadow] duration-300 hover:border-[#3a3a3a] hover:shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               >
                 <div className="relative aspect-[4/5] overflow-hidden">
                   <div className="absolute inset-0 transition-transform duration-700 ease-out group-hover:scale-[1.05]">
                     <Art variant={c.art} label={c.title} />
                   </div>
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#070609] via-[#070609]/40 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/40 to-transparent" />
                   <div className="absolute inset-x-0 bottom-0 p-6">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B77AFF]">{c.tag}</span>
+                    <span className="text-xs font-medium text-brand">{c.tag}</span>
                     <h3 className="mt-2 text-xl font-semibold leading-snug">{c.title}</h3>
-                    <p className="mt-2 text-sm text-[#A5A0AA]">{c.text}</p>
+                    <p className="mt-2 text-sm text-fg-muted">{c.text}</p>
                     <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-white">
                       Explorar <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
                     </span>
@@ -204,27 +204,27 @@ export default function LandingPage() {
 
         {/* 8. Chamada final em duas colunas */}
         <Container className="py-24 sm:py-32">
-          <div className="relative overflow-hidden rounded-[2rem] border border-[#25113D] bg-gradient-to-br from-[#15101D] via-[#0D0912] to-[#070609] p-8 sm:p-12">
-            <div className="pointer-events-none absolute -bottom-32 right-0 h-80 w-2/3 rounded-full bg-[#7628D9]/25 blur-[110px]" />
+          <div className="relative overflow-hidden rounded-[20px] border border-line bg-gradient-to-br from-card via-bg2 to-bg p-8 sm:p-12">
+            <div className="pointer-events-none absolute -bottom-32 right-0 h-80 w-2/3 rounded-full bg-brand/[0.07] blur-[110px]" />
             <div className="relative grid items-center gap-12 lg:grid-cols-[1fr_1.2fr]">
               <div>
                 <h2 className="text-balance text-3xl font-semibold leading-tight tracking-tight sm:text-5xl">Transforme suas ideias em realidade.</h2>
-                <p className="mt-5 max-w-md text-[#A5A0AA]">
+                <p className="mt-5 max-w-md text-fg-muted">
                   Clipes automáticos e vídeos 3D com IA em uma única plataforma. Crie sua conta e comece hoje.
                 </p>
-                <div className="mt-8 flex max-w-md flex-col gap-3 rounded-2xl border border-[#25113D] bg-[#070609]/70 p-2 sm:flex-row sm:items-center">
-                  <span className="flex-1 px-3 py-2 text-sm text-[#A5A0AA]">Comece com sua conta gratuita</span>
+                <div className="mt-8 flex max-w-md flex-col gap-3 rounded-2xl border border-line bg-bg/70 p-2 sm:flex-row sm:items-center">
+                  <span className="flex-1 px-3 py-2 text-sm text-fg-muted">Comece com sua conta gratuita</span>
                   <PrimaryLink href="/cadastro" className="h-11 px-6">
                     Criar conta <ArrowRight className="size-4" />
                   </PrimaryLink>
                 </div>
-                <p className="mt-4 text-sm text-[#A5A0AA]">
+                <p className="mt-4 text-sm text-fg-muted">
                   Já tem conta?{" "}
-                  <Link href="/login" className="font-medium text-[#B77AFF] hover:text-white">Entrar</Link>
+                  <Link href="/login" className="font-medium text-brand hover:text-white">Entrar</Link>
                 </p>
               </div>
               <div className="relative">
-                <div className="absolute inset-6 rounded-3xl bg-[#963FFF]/25 blur-[70px]" aria-hidden="true" />
+                <div className="absolute inset-6 rounded-[20px] bg-brand/[0.07] blur-[70px]" aria-hidden="true" />
                 <DashboardMockup className="relative" />
               </div>
             </div>
@@ -233,26 +233,26 @@ export default function LandingPage() {
       </main>
 
       {/* 9. Rodapé */}
-      <footer className="border-t border-white/[0.06] bg-[#070609]">
+      <footer className="border-t border-white/[0.06] bg-bg">
         <div className="mx-auto grid max-w-[1240px] gap-8 px-4 py-12 sm:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <div className="lg:col-span-2">
             <LandingLogo />
-            <p className="mt-3 max-w-sm text-sm text-[#A5A0AA]">Clips virais e histórias animadas com inteligência artificial, em minutos.</p>
+            <p className="mt-3 max-w-sm text-sm text-fg-muted">Clips virais e histórias animadas com inteligência artificial, em minutos.</p>
           </div>
           <div className="flex flex-col gap-2 text-sm">
             <span className="font-medium text-white">Produto</span>
-            <Link href="/#clips" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Criar Clipes</Link>
-            <Link href="/#stories" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Vídeo 3D</Link>
-            <Link href="/#pacotes" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Pacotes</Link>
+            <Link href="/#clips" className="text-fg-muted transition-colors hover:text-brand">Criar Clipes</Link>
+            <Link href="/#stories" className="text-fg-muted transition-colors hover:text-brand">Vídeo 3D</Link>
+            <Link href="/#pacotes" className="text-fg-muted transition-colors hover:text-brand">Pacotes</Link>
           </div>
           <div className="flex flex-col gap-2 text-sm">
             <span className="font-medium text-white">Legal</span>
-            <Link href="/termos" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Termos de uso</Link>
-            <Link href="/privacidade" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Privacidade</Link>
-            <Link href="/#faq" className="text-[#A5A0AA] transition-colors hover:text-[#B77AFF]">Política de reembolso</Link>
+            <Link href="/termos" className="text-fg-muted transition-colors hover:text-brand">Termos de uso</Link>
+            <Link href="/privacidade" className="text-fg-muted transition-colors hover:text-brand">Privacidade</Link>
+            <Link href="/#faq" className="text-fg-muted transition-colors hover:text-brand">Política de reembolso</Link>
           </div>
         </div>
-        <div className="border-t border-white/[0.06] py-6 text-center text-xs text-[#A5A0AA]">
+        <div className="border-t border-white/[0.06] py-6 text-center text-xs text-fg-muted">
           © {new Date().getFullYear()} {BRAND}. Todos os direitos reservados.
         </div>
       </footer>

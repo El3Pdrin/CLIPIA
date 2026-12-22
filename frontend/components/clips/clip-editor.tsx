@@ -128,7 +128,7 @@ export function ClipEditor({ projectId, scene, onRenderStarted }: { projectId: s
         </p>
         <div className="flex flex-col gap-2">
           <Label htmlFor="clip-reframe">Enquadramento horizontal ({Math.round((values.reframe_x ?? 0.5) * 100)}%)</Label>
-          <input id="clip-reframe" type="range" min={0} max={1} step={0.01} className="accent-[#7C3AED]" {...register("reframe_x", { valueAsNumber: true })} />
+          <input id="clip-reframe" type="range" min={0} max={1} step={0.01} className="accent-brand" {...register("reframe_x", { valueAsNumber: true })} />
           <div className="flex justify-between text-[11px] text-fg-muted">
             <span>Esquerda</span>
             <span>Centro</span>
@@ -137,7 +137,7 @@ export function ClipEditor({ projectId, scene, onRenderStarted }: { projectId: s
         </div>
         {(dry.error || update.error || render.error) && <ErrorAlert error={dry.error || update.error || render.error} />}
         {quote ? (
-          <div className="rounded-xl border border-brand/40 bg-brand/10 p-4">
+          <div className="rounded-xl border border-brand/30 bg-card-2 p-4">
             <p className="flex items-center gap-2 font-semibold" data-testid="dry-run-cost">
               <Coins className="size-4 text-brand-light" /> Custo: {formatCredits(quote.result.credits)}
             </p>

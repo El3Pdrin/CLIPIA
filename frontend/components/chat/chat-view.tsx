@@ -39,7 +39,7 @@ function RoomList({ rooms, active, onSelect, isAdmin, onNew }: { rooms: ChatRoom
   return (
     <nav className="flex h-full flex-col" aria-label="Salas">
       <div className="flex items-center justify-between px-4 py-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Salas</h2>
+        <h2 className="text-xs font-medium text-fg-mutedr text-fg-muted">Salas</h2>
         {isAdmin && (
           <Button variant="ghost" size="icon" className="size-7" onClick={onNew} aria-label="Nova sala">
             <Plus />
@@ -55,7 +55,7 @@ function RoomList({ rooms, active, onSelect, isAdmin, onNew }: { rooms: ChatRoom
               aria-current={active === r.id ? "true" : undefined}
               className={cn(
                 "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",
-                active === r.id ? "bg-gradient-to-r from-brand/25 to-brand/5" : "hover:bg-card",
+                active === r.id ? "bg-card-2" : "hover:bg-card",
                 r.is_archived && "opacity-60",
               )}
             >
@@ -66,7 +66,7 @@ function RoomList({ rooms, active, onSelect, isAdmin, onNew }: { rooms: ChatRoom
                 <span className={cn("block truncate text-sm", r.unread_count > 0 ? "font-semibold text-fg" : "text-fg")}>{r.name}</span>
                 <span className="flex items-center gap-1 text-[11px] text-fg-muted">
                   {r.online_count > 0 && <span className="size-1.5 rounded-full bg-emerald-400" />}
-                  {r.online_count} online · {r.member_count} membros
+                  {r.online_count} online · {r.member_count} {r.member_count === 1 ? "membro" : "membros"}
                 </span>
               </span>
               {r.is_archived ? (
@@ -75,7 +75,7 @@ function RoomList({ rooms, active, onSelect, isAdmin, onNew }: { rooms: ChatRoom
                 <Lock className="size-3.5 text-fg-muted" />
               ) : null}
               {r.unread_count > 0 && (
-                <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold text-white" aria-label={`${r.unread_count} não lidas`}>
+                <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold text-on-brand" aria-label={`${r.unread_count} não lidas`}>
                   {r.unread_count > 98 ? "99+" : r.unread_count}
                 </span>
               )}
@@ -297,7 +297,7 @@ export function ChatView({ className }: { className?: string }) {
                 })}
               </div>
               <aside className="hidden w-60 shrink-0 overflow-y-auto border-l border-line p-4 xl:block" aria-label="Usuários online">
-                <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-fg-muted">Online — {online.data?.items.length ?? 0}</h2>
+                <h2 className="mb-3 text-xs font-medium text-fg-mutedr text-fg-muted">Online — {online.data?.items.length ?? 0}</h2>
                 {online.data?.items.length ? (
                   <ul className="space-y-2">
                     {online.data.items.map((u) => (

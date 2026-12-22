@@ -28,10 +28,10 @@ export function ProjectCard({ project, onDelete, layout = "grid" }: { project: P
     return (
       <Card className="lift group relative flex items-center gap-3 p-2.5 pr-12">
         <Link href={href} className="flex min-w-0 flex-1 items-center gap-3 focus-visible:outline-none">
-          <span className="relative flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-brand/25 via-card to-bg sm:w-32">
+          <span className="relative flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-card-2 to-bg-alt sm:w-32">
             {project.thumbnail_url
               ? <img src={project.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" /> // eslint-disable-line @next/next/no-img-element
-              : <Icon className="size-6 text-brand-light/70" />}
+              : <Icon className="size-6 text-fg-subtle" />}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium">{project.title}</span>
@@ -50,20 +50,20 @@ export function ProjectCard({ project, onDelete, layout = "grid" }: { project: P
   return (
     <Card className="lift group relative overflow-hidden">
       <Link href={href} className="block">
-        <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-gradient-to-br from-brand/25 via-card to-bg">
+        <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-gradient-to-br from-card-2 to-bg-alt">
           {project.thumbnail_url ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={project.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+            <img src={project.thumbnail_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
           ) : (
-            <Icon className="size-10 text-brand-light/70 transition-transform group-hover:scale-110" />
+            <Icon className="size-10 text-fg-subtle transition-colors duration-300 group-hover:text-brand" />
           )}
-          <span className="absolute left-3 top-3 rounded-lg bg-black/60 px-2 py-0.5 text-xs">{label}</span>
+          <span className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium backdrop-blur">{label}</span>
           {!!project.duration_seconds && (
             <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-xs tabular-nums">{formatDuration(project.duration_seconds)}</span>
           )}
         </div>
         <div className="p-4">
-          <p className="truncate font-medium">{project.title}</p>
+          <p className="truncate text-[15px] font-semibold tracking-tight">{project.title}</p>
           {project.channel && <p className="truncate text-xs text-fg-muted">{project.channel}</p>}
           <div className="mt-2 flex items-center justify-between gap-2">
             <ProjectStatusBadge status={project.status} />

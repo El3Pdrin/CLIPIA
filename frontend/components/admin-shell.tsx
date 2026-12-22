@@ -54,7 +54,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-dvh">
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 border-r border-line bg-bg2 lg:block">
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 border-r border-line-soft bg-bg-alt lg:block">
         <SidebarNav items={ADMIN_NAV} root="/admin" footer={footer} />
       </aside>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -64,14 +64,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </DialogContent>
       </Dialog>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-bg/80 px-4 backdrop-blur lg:px-8">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line-soft bg-bg/85 px-4 backdrop-blur-xl lg:px-8">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Abrir menu">
             <Menu />
           </Button>
           <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs text-amber-300">Admin</span>
           <span className="ml-auto truncate text-sm text-fg-muted">{me.email}</span>
         </header>
-        <main className="flex-1 px-4 py-6 lg:px-8">
+        <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8">
           <div className="mx-auto max-w-7xl">{children}</div>
         </main>
       </div>

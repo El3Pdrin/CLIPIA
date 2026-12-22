@@ -107,14 +107,14 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
         const Icon = it.icon;
         const header = it.section && it.section !== items[i - 1]?.section;
         const cls = cn(
-          "group relative flex items-center gap-3 rounded-xl py-2.5 text-sm transition-all duration-200",
+          "group relative flex items-center gap-3 rounded-[10px] py-2.5 text-sm transition-colors duration-200",
           collapsed ? "justify-center px-0" : "px-3",
           active
-            ? "bg-gradient-to-r from-brand/20 via-brand/10 to-transparent text-fg"
-            : "text-fg-muted hover:bg-card/80 hover:text-fg",
+            ? "bg-card-2 font-medium text-fg"
+            : "text-fg-muted hover:bg-card hover:text-fg",
         );
         const tip = collapsed && (
-          <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line bg-bg2 px-2.5 py-1 text-xs text-fg opacity-0 shadow-xl shadow-black/40 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+          <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line bg-card-2 px-2.5 py-1 text-xs text-fg opacity-0 shadow-xl shadow-black/40 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
             {it.label}
           </span>
         );
@@ -122,7 +122,7 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
           <React.Fragment key={it.label}>
             {header && (collapsed
               ? i > 0 && <span className="mx-auto my-2 block h-px w-6 bg-line" aria-hidden />
-              : <p className={cn("px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted/60", i > 0 && "pt-4")}>{it.section}</p>
+              : <p className={cn("px-3 pb-1.5 text-[11px] font-medium text-fg-subtle", i > 0 && "pt-5")}>{it.section}</p>
             )}
             {it.soon ? (
               <span className={cn(cls, "cursor-not-allowed text-fg-muted/70 hover:bg-transparent hover:text-fg-muted/70")} aria-disabled="true"
@@ -131,7 +131,7 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
                 {!collapsed && <span className="truncate">{it.label}</span>}
                 {!collapsed && <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-card px-1.5 py-0.5 text-[10px] ring-1 ring-line">Em breve</span>}
                 {collapsed && (
-                  <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line bg-bg2 px-2.5 py-1 text-xs text-fg opacity-0 shadow-xl shadow-black/40 transition-opacity duration-150 group-hover:opacity-100">
+                  <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-lg border border-line bg-card-2 px-2.5 py-1 text-xs text-fg opacity-0 shadow-xl shadow-black/40 transition-opacity duration-150 group-hover:opacity-100">
                     {it.label} · em breve
                   </span>
                 )}
@@ -139,9 +139,9 @@ function NavLinks({ items, root, onNavigate, search, collapsed }: {
             ) : (
               <Link href={it.href} onClick={onNavigate} aria-current={active ? "page" : undefined} aria-label={collapsed ? it.label : undefined}
                 className={cn(cls, "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-light/60")}>
-                <span aria-hidden className={cn("absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-brand-light to-brand-2 transition-all duration-300",
+                <span aria-hidden className={cn("absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-brand transition-all duration-300",
                   active ? "opacity-100" : "scale-y-0 opacity-0")} />
-                <Icon className={cn("size-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110", active ? "text-brand-light" : "")} />
+                <Icon className={cn("size-[18px] shrink-0", active ? "text-brand" : "")} />
                 {!collapsed && <span className="truncate">{it.label}</span>}
                 {!collapsed && locked(it.tool) && (
                   <LockIcon className="ml-auto size-3.5 shrink-0 text-fg-muted/70" aria-label="Não incluído no seu plano" />
@@ -187,12 +187,12 @@ export function SidebarNav({
           </button>
         )}
       </div>
-      <nav className={cn("flex flex-1 flex-col gap-0.5 py-2", collapsed ? "overflow-visible px-2" : "overflow-y-auto px-3")} aria-label="Navegação principal">
+      <nav className={cn("flex flex-1 flex-col gap-0.5 py-2", collapsed ? "overflow-visible px-2" : "overflow-y-auto px-3 [scrollbar-width:none]")} aria-label="Navegação principal">
         <React.Suspense fallback={<NavLinks items={items} root={root} onNavigate={onNavigate} search={new URLSearchParams()} collapsed={collapsed} />}>
           <NavLinksWithSearch items={items} root={root} onNavigate={onNavigate} collapsed={collapsed} />
         </React.Suspense>
       </nav>
-      {footer && <div className={cn("border-t border-line", collapsed ? "p-2" : "p-3")}>{footer}</div>}
+      {footer && <div className={cn("border-t border-line-soft", collapsed ? "p-2" : "p-3")}>{footer}</div>}
     </div>
   );
 }
@@ -209,7 +209,7 @@ function NotificationsBell({ me }: { me: Me }) {
         <Button variant="ghost" size="icon" aria-label={`Notificações (${unread} não lidas)`} className="relative">
           <Bell />
           {unread > 0 && (
-            <span className="absolute right-1.5 top-1.5 flex min-w-4 items-center justify-center rounded-full bg-brand-2 px-1 text-[10px] font-bold text-white">
+            <span className="absolute right-1.5 top-1.5 flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-on-brand">
               {unread > 99 ? "99+" : unread}
             </span>
           )}
@@ -237,7 +237,7 @@ function NotificationsBell({ me }: { me: Me }) {
               }}
             >
               <span className="flex w-full items-center gap-2">
-                {!n.read_at && <span className="size-2 rounded-full bg-brand-2" aria-label="Não lida" />}
+                {!n.read_at && <span className="size-2 rounded-full bg-brand" aria-label="Não lida" />}
                 <span className="font-medium">{n.title}</span>
               </span>
               <span className="text-xs text-fg-muted">{n.body}</span>
@@ -260,7 +260,7 @@ function UserMenu({ me }: { me: Me }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="flex size-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-brand-2 text-xs font-bold text-white ring-2 ring-line" aria-label="Menu do usuário">
+        <button className="flex size-9 items-center justify-center overflow-hidden rounded-full bg-brand text-xs font-bold text-on-brand ring-2 ring-line" aria-label="Menu do usuário">
           {me.profile?.avatar_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={me.profile.avatar_url} alt="" className="size-full object-cover" />
@@ -330,12 +330,12 @@ function SidebarFooter({ me, onNavigate, collapsed }: { me: Me; onNavigate?: () 
   }
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-line bg-card p-3">
+      <div className="rounded-xl border border-line-soft bg-card p-3.5">
         <div className="flex items-center justify-between text-xs text-fg-muted">
           <span>Saldo</span>
           {me.reserved > 0 && <span>{formatNumber(me.reserved)} reservados</span>}
         </div>
-        <p className="mt-1 flex items-center gap-1.5 text-lg font-semibold">
+        <p className="mt-1 flex items-center gap-1.5 text-xl font-semibold tabular-nums">
           <Coins className="size-4 text-brand-light" /> {formatNumber(me.balance)}
           <span className="text-xs font-normal text-fg-muted">{me.balance === 1 ? "crédito" : "créditos"}</span>
         </p>
@@ -349,7 +349,7 @@ function SidebarFooter({ me, onNavigate, collapsed }: { me: Me; onNavigate?: () 
         </Button>
       </div>
       <Link href="/app/configuracoes" onClick={onNavigate} className="flex items-center gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-card">
-        <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-brand-2 text-xs font-bold text-white">
+        <span className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand text-xs font-bold text-on-brand">
           {me.profile?.avatar_url ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={me.profile.avatar_url} alt="" className="size-full object-cover" />
@@ -384,10 +384,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (error instanceof ApiError && error.status === 401) router.replace("/login");
   }, [error, router]);
 
-  if (isLoading || !me) {
+  // Conta nova: passa pelo onboarding e volta para onde ia. Contas antigas nunca vêm com este sinal.
+  const onboarding = !!me?.onboarding_pending;
+  React.useEffect(() => {
+    if (!onboarding) return;
+    const here = window.location.pathname + window.location.search;
+    router.replace(here === "/app" ? "/boas-vindas" : `/boas-vindas?next=${encodeURIComponent(here)}`);
+  }, [onboarding, router]);
+
+  if (isLoading || !me || onboarding) {
     return (
       <div className="flex min-h-dvh">
-        <div className="hidden w-64 border-r border-line bg-bg2 p-4 lg:block">
+        <div className="hidden w-[272px] border-r border-line-soft bg-bg-alt p-4 lg:block">
           <Skeleton className="h-8 w-32" />
           <div className="mt-8 space-y-3">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -412,8 +420,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <RealtimeProvider>
     <div className="flex min-h-dvh bg-bg">
-      <aside className={cn("sticky top-0 z-40 hidden h-dvh shrink-0 border-r border-line bg-bg2 transition-[width] duration-300 ease-[var(--ease-out-soft)] lg:block",
-        collapsed ? "w-[72px]" : "w-64")}>
+      <aside className={cn("sticky top-0 z-40 hidden h-dvh shrink-0 border-r border-line-soft bg-bg-alt transition-[width] duration-300 ease-[var(--ease-out-soft)] lg:block",
+        collapsed ? "w-[72px]" : "w-[272px]")}>
         <SidebarNav items={items} root="/app" collapsed={collapsed} onToggle={toggle} footer={<SidebarFooter me={me} collapsed={collapsed} />} />
       </aside>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -423,28 +431,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </DialogContent>
       </Dialog>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-bg/80 px-4 backdrop-blur lg:px-8">
+        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line-soft bg-bg/85 px-4 backdrop-blur-xl lg:px-8">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Abrir menu">
             <Menu />
           </Button>
           <div className="flex-1" />
           <Link
             href="/app/creditos"
-            className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-1.5 text-sm"
+            className="flex h-9 items-center gap-2 rounded-[10px] border border-line bg-card px-3 text-sm transition-colors hover:border-[#3a3a3a] hover:bg-card-2"
             title={me.reserved ? `${formatNumber(me.reserved)} reservados` : undefined}
           >
             <Coins className="size-4 text-brand-light" />
             <span className="font-semibold" data-testid="balance">{formatNumber(me.balance)}</span>
             <span className="hidden text-fg-muted sm:inline">créditos</span>
           </Link>
-          <Button asChild size="sm" className="hidden sm:inline-flex">
+          <Button asChild size="sm" className="hidden h-9 rounded-[10px] px-4 text-[13px] sm:inline-flex">
             <Link href="/app/creditos">Comprar</Link>
           </Button>
           <NotificationsBell me={me} />
           <UserMenu me={me} />
         </header>
         <main className="relative flex-1 px-4 py-6 lg:px-8 lg:py-8">
-          <div className="pointer-events-none absolute inset-x-0 top-0 -z-0 h-64 bg-gradient-to-b from-brand/10 to-transparent" />
           <div className="relative mx-auto max-w-7xl">{children}</div>
         </main>
       </div>

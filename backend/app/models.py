@@ -667,6 +667,19 @@ class NotificationPreference(TimestampMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class UserOnboarding(TimestampMixin, Base):
+    """Respostas do onboarding. Pendente = required e sem completed_at; conta sem registro não vê o onboarding."""
+
+    __tablename__ = "user_onboarding"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uid)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    step: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Subscription(TimestampMixin, Base):
     """Assinatura única por usuário (a linha é reaproveitada ao reassinar)."""
 

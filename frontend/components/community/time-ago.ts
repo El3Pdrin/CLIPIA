@@ -1,3 +1,5 @@
+import { parseUtc } from "@/lib/format";
+
 const rtf = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 31536000],
@@ -8,10 +10,7 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
 ];
 
-/** Datas sem fuso vindas da API são UTC. */
-export function parseUtc(iso: string): Date {
-  return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`);
-}
+export { parseUtc };
 
 export function timeAgo(iso: string): string {
   const diff = Math.min(0, (parseUtc(iso).getTime() - Date.now()) / 1000);

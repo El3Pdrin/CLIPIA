@@ -100,6 +100,53 @@ class MeOut(UserOut):
     reserved: int
     unread_notifications: int
     welcome_pending: int = 0  # créditos de boas-vindas aguardando confirmação do e-mail
+    onboarding_pending: bool = False
+
+
+# ---------- Onboarding ----------
+ONBOARDING_STEPS = 7
+Goal = Literal["videos", "cortes", "youtube", "personagens", "empresa", "explorar"]
+InterestTool = Literal["clips", "stories", "youtube", "characters", "community", "batch", "calendar", "library"]
+
+
+class OnboardingAnswers(BaseModel):
+    usage: Literal["pessoal", "empresa"] | None = None
+    goals: list[Goal] = Field(default_factory=list, max_length=20)
+    tools: list[InterestTool] = Field(default_factory=list, max_length=20)
+    source: Literal["instagram", "tiktok", "youtube", "google", "amigos", "influenciadores", "comunidades", "anuncios", "outro"] | None = None
+    source_other: str | None = Field(default=None, max_length=80)
+    difficulty: Literal["custos", "comecar", "qualidade", "edicao", "consistencia", "ferramentas"] | None = None
+
+    @field_validator("goals", "tools")
+    @classmethod
+    def _unique(cls, v: list) -> list:
+        return list(dict.fromkeys(v))
+
+    @field_validator("source_other")
+    @classmethod
+    def _clean(cls, v: str | None) -> str | None:
+        return " ".join(v.split()) or None if v else None
+
+
+class OnboardingSaveIn(BaseModel):
+    step: int | None = Field(default=None, ge=1, le=ONBOARDING_STEPS)
+    answers: OnboardingAnswers | None = None
+
+
+class OnboardingCompleteIn(BaseModel):
+    accept_terms: bool = False
+
+
+class PromoCodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=60)
+
+
+class OnboardingOut(BaseModel):
+    pending: bool
+    step: int
+    answers: OnboardingAnswers
+    completed_at: datetime | None
+    terms_accepted_at: datetime | None
 
 
 class VerifyEmailIn(BaseModel):

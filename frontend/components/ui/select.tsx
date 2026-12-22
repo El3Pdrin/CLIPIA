@@ -15,7 +15,7 @@ export const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-line bg-bg2 px-3 py-2 text-sm text-fg focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/30 disabled:opacity-50 cursor-pointer",
+      "flex h-11 w-full items-center justify-between gap-2 rounded-[10px] border border-line bg-bg2 px-3 transition-colors hover:border-[#3a3a3a] py-2 text-sm text-fg focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 disabled:opacity-50 cursor-pointer",
       className,
     )}
     {...props}
@@ -37,7 +37,7 @@ export const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-80 min-w-[8rem] overflow-hidden rounded-xl border border-line bg-bg2 text-fg shadow-2xl",
+        "relative z-50 max-h-80 min-w-[8rem] overflow-hidden menu-content rounded-xl border border-line bg-card text-fg shadow-2xl shadow-black/60",
         position === "popper" && "w-[var(--radix-select-trigger-width)] translate-y-1",
         className,
       )}
@@ -56,7 +56,7 @@ export const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-pointer select-none items-center rounded-lg py-2 pl-8 pr-2 text-sm outline-none focus:bg-card data-[disabled]:opacity-50",
+      "relative flex w-full cursor-pointer select-none items-center rounded-lg py-2 pl-8 pr-2 text-sm outline-none transition-colors focus:bg-line/70 data-[state=checked]:text-brand data-[disabled]:opacity-50",
       className,
     )}
     {...props}
@@ -77,7 +77,7 @@ export const NativeSelect = React.forwardRef<HTMLSelectElement, React.SelectHTML
     <select
       ref={ref}
       className={cn(
-        "flex h-10 w-full rounded-xl border border-line bg-bg2 px-3 text-sm text-fg focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/30 cursor-pointer",
+        "flex h-11 w-full rounded-[10px] border border-line bg-bg2 px-3 transition-colors hover:border-[#3a3a3a] text-sm text-fg focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 cursor-pointer",
         className,
       )}
       {...props}

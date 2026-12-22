@@ -3,7 +3,7 @@ import uuid
 from datetime import timedelta
 
 import jwt
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -22,9 +22,23 @@ from app.core.security import (
     new_reset_token,
     verify_password,
 )
-from app.models import CreditTransaction, Notification, User, UserProfile, utcnow
-from app.schemas import AuthOut, ChangePasswordIn, ForgotIn, LoginIn, MeOut, ProfileUpdateIn, RegisterIn, ResetIn, VerifyEmailIn
-from app.services import credits, mailer, pricing
+from app.models import CreditTransaction, Notification, User, UserOnboarding, UserProfile, utcnow
+from app.schemas import (
+    AuthOut,
+    ChangePasswordIn,
+    ForgotIn,
+    LoginIn,
+    MeOut,
+    OnboardingCompleteIn,
+    OnboardingOut,
+    OnboardingSaveIn,
+    ProfileUpdateIn,
+    PromoCodeIn,
+    RegisterIn,
+    ResetIn,
+    VerifyEmailIn,
+)
+from app.services import credits, mailer, onboarding, pricing
 
 router = APIRouter(tags=["auth"])
 log = logging.getLogger("auth")
@@ -40,7 +54,8 @@ def me_out(db: Session, user: User) -> MeOut:
     unread = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None)))
     return MeOut.model_validate({**{c: getattr(user, c) for c in ("id", "email", "role", "is_blocked", "created_at")},
                                  "profile": user.profile, "balance": w.balance, "reserved": w.reserved, "unread_notifications": unread or 0,
-                                 "welcome_pending": welcome_pending(db, user)})
+                                 "welcome_pending": welcome_pending(db, user),
+                                 "onboarding_pending": onboarding.pending(db, user.id)})
 
 
 def _set_cookie(resp: Response, token: str) -> None:
@@ -62,6 +77,7 @@ def register(data: RegisterIn, request: Request, response: Response, tasks: Back
     try:
         db.flush()
         credits.ensure_wallet(db, user.id)
+        db.add(UserOnboarding(user_id=user.id))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -246,6 +262,38 @@ def update_me(data: ProfileUpdateIn, user: User = Depends(current_user), db: Ses
         db.rollback()
         raise HTTPException(409, "Este nome de usuário já está em uso") from None
     return me_out(db, user)
+
+
+@router.get("/users/me/username-available", tags=["users"], dependencies=[Depends(limiter("username-check"))])
+def username_available(username: str = Query(max_length=60), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Consulta de disponibilidade com as mesmas regras da gravação (PATCH /users/me)."""
+    from app.services import community
+
+    try:
+        return {"available": True, "username": community.validate_username(db, user.profile, username), "detail": None}
+    except HTTPException as e:
+        return {"available": False, "username": username, "detail": e.detail}
+
+
+@router.get("/users/me/onboarding", response_model=OnboardingOut, tags=["users"])
+def get_onboarding(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return onboarding.payload(onboarding.get(db, user.id), user)
+
+
+@router.patch("/users/me/onboarding", response_model=OnboardingOut, tags=["users"])
+def save_onboarding(data: OnboardingSaveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return onboarding.payload(onboarding.save(db, user, data.step, data.answers), user)
+
+
+@router.post("/users/me/onboarding/complete", response_model=OnboardingOut, tags=["users"])
+def complete_onboarding(data: OnboardingCompleteIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return onboarding.payload(onboarding.complete(db, user, data.accept_terms), user)
+
+
+@router.post("/users/me/onboarding/promo", tags=["users"], dependencies=[Depends(limiter("promo-code", auth=True))])
+def apply_promo(data: PromoCodeIn, user: User = Depends(current_user)):
+    """A CLIPIA ainda não tem sistema promocional: nenhum código existe, então nenhum é aceito nem gera crédito."""
+    raise HTTPException(404, "Código promocional inválido ou inexistente")
 
 
 @router.post("/users/me/password", status_code=204, tags=["users"], dependencies=[Depends(limiter("change-password", auth=True))])

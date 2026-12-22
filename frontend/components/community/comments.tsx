@@ -114,7 +114,7 @@ function CommentItem({ c, post, isReply }: { c: Comment; post: Post; isReply?: b
           <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-fg-muted">
             <button
               type="button"
-              className={cn("flex items-center gap-1 rounded px-1.5 py-1 hover:text-fg", c.liked_by_me && "text-pink-400")}
+              className={cn("flex items-center gap-1 rounded px-1.5 py-1 hover:text-fg", c.liked_by_me && "text-magenta")}
               onClick={() => action.mutate({ c, action: c.liked_by_me ? "unlike" : "like" })}
               aria-pressed={c.liked_by_me}
               aria-label="Curtir comentário"
@@ -181,7 +181,7 @@ export function CommentsSection({ post }: { post: Post }) {
   const items = list.data?.items ?? [];
   return (
     <section id="comentarios" className="scroll-mt-24 space-y-5">
-      <h2 className="text-lg font-semibold">Comentários ({formatCompact(post.comment_count)})</h2>
+      <h2 className="text-[19px] font-semibold tracking-tight">Comentários ({formatCompact(post.comment_count)})</h2>
       {post.status === "active" && <CommentForm postId={post.id} />}
       {list.error && <ErrorAlert error={list.error} />}
       {list.isLoading ? (

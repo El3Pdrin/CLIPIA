@@ -128,7 +128,7 @@ export function RoomAdminDialog({
                     onClick={() => setIcon(i)}
                     aria-pressed={icon === i}
                     aria-label={i}
-                    className={cn("rounded-lg border p-2", icon === i ? "border-brand bg-brand/15" : "border-line hover:bg-card-2")}
+                    className={cn("rounded-lg border p-2", icon === i ? "border-brand bg-card-2" : "border-line hover:bg-card-2")}
                   >
                     <RoomIcon name={i} className="size-4" />
                   </button>

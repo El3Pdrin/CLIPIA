@@ -134,7 +134,7 @@ function Detail({ b }: { b: Batch }) {
       <Link href="/app/youtube/lote" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="size-4" />Lotes</Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">{b.name}</h1>
+          <h1 className="page-title">{b.name}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
             <Badge variant={variant}>{label}</Badge>
             {b.strategy === "partial" && b.started_at && <Badge variant="secondary">Execução parcial</Badge>}

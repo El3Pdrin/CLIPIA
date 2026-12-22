@@ -30,6 +30,8 @@ export interface Me extends User {
   unread_notifications: number;
   /** Créditos de boas-vindas aguardando confirmação do e-mail (0 = nada pendente). */
   welcome_pending: number;
+  /** Conta nova que ainda não concluiu o onboarding (/boas-vindas). */
+  onboarding_pending: boolean;
 }
 
 export interface AuthOut {

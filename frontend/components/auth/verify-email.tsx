@@ -42,8 +42,8 @@ export function WelcomeBonusBanner({ credits, email }: { credits?: number; email
   const resend = useResendEmail();
   if (!credits) return null;
   return (
-    <div role="status" className="animate-fade-up flex flex-col gap-3 rounded-2xl border border-brand/30 bg-brand/10 p-4 sm:flex-row sm:items-center">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/20 text-brand-light">
+    <div role="status" className="animate-fade-up flex flex-col gap-3 rounded-2xl border border-brand/30 bg-card-2 p-4 sm:flex-row sm:items-center">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card-2 text-brand">
         <Gift className="size-5" />
       </span>
       <div className="min-w-0 flex-1">

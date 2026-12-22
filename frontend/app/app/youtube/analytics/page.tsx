@@ -245,7 +245,7 @@ function Page() {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Analytics</h1>
+          <h1 className="page-title">Analytics</h1>
           <p className="mt-1 text-sm text-fg-muted">Desempenho dos seus canais com dados oficiais do YouTube. Nenhum número é estimado pela CLIPIA.</p>
         </div>
         {r && r.channels.length > 0 && (
@@ -262,7 +262,7 @@ function Page() {
       <div className="flex flex-wrap items-end gap-2">
         {PERIODS.map(([k, l]) => (
           <button key={k} type="button" onClick={() => setPeriod(k)}
-            className={cn("rounded-full border px-3 py-1.5 text-sm", period === k ? "border-brand bg-brand/15 text-brand-light" : "border-line text-fg-muted hover:text-fg")}>{l}</button>
+            className={cn("rounded-full border px-3 py-1.5 text-sm", period === k ? "border-brand bg-card-2 text-brand-light" : "border-line text-fg-muted hover:text-fg")}>{l}</button>
         ))}
         {period === "custom" && (
           <div className="flex items-end gap-2">

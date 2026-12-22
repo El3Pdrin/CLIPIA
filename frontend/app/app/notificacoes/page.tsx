@@ -78,13 +78,13 @@ export default function NotificationsPage() {
                 <button
                   key={n.id}
                   type="button"
-                  className={cn("flex w-full gap-3 p-4 text-left transition-colors hover:bg-card-2", !n.read_at && "bg-brand/5")}
+                  className={cn("flex w-full gap-3 p-4 text-left transition-colors hover:bg-card-2", !n.read_at && "bg-card-2/60")}
                   onClick={() => {
                     if (!n.read_at) mark.mutate(n.id);
                     if (n.link) router.push(n.link);
                   }}
                 >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand-light">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-card-2 text-brand">
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -124,7 +124,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       className={cn(
         "rounded-full border px-3 py-1 text-sm transition-colors",
-        active ? "border-brand bg-brand/20 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
+        active ? "border-brand bg-card-2 text-fg" : "border-line bg-card text-fg-muted hover:text-fg",
       )}
     >
       {children}

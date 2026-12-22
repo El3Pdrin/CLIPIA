@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Clapperboard, Plus } from "lucide-react";
+import { Art } from "@/components/landing/art";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,20 +34,24 @@ export default function ClipsPage() {
   return (
     <div>
       <PageHeader title="Criar Clipes" description="Transforme vídeos longos em cortes curtos com legendas e reenquadramento automático." />
-      <Card className="p-6">
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <Card className="relative isolate overflow-hidden p-6 sm:p-10">
+        <div aria-hidden className="absolute inset-y-0 right-0 -z-10 hidden w-1/2 lg:block"><Art variant="editor" /></div>
+        <div aria-hidden className="absolute inset-0 -z-10 hidden bg-gradient-to-r from-card from-50% via-card/80 via-65% to-card/10 lg:block" />
+        <h2 className="section-title">Novo projeto de cortes</h2>
+        <p className="mb-6 mt-1.5 max-w-md text-sm text-fg-muted">Dê um nome ao projeto. Na próxima etapa você envia o vídeo ou importa por link.</p>
+        <form onSubmit={onSubmit} noValidate className="flex max-w-xl flex-col gap-3 sm:flex-row sm:items-start">
           <div className="flex flex-1 flex-col gap-2">
             <Label htmlFor="title">Nome do projeto</Label>
             <Input id="title" placeholder="Ex.: Cortes da Live de GTA RP" {...register("title")} />
             <FieldError message={formState.errors.title?.message} />
           </div>
-          <Button type="submit" loading={create.isPending}>
+          <Button type="submit" loading={create.isPending} className="h-11 sm:mt-[22px]">
             <Plus /> Criar projeto
           </Button>
         </form>
         {create.error && <ErrorAlert error={create.error} className="mt-3" />}
       </Card>
-      <h2 className="mb-4 mt-10 text-lg font-semibold">Seus projetos de Clips</h2>
+      <h2 className="section-title mb-4 mt-12">Seus projetos de Clips</h2>
       {list.isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (

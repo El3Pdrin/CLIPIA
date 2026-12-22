@@ -28,7 +28,7 @@ const BUY_HREF = "/app/creditos#pacotes";
 
 /** Tom visual por nível: roxo (20%), âmbar suave (10%) e vermelho discreto (0%). */
 const TONE: Record<CreditAlertLevel, { box: string; icon: string; bar: string }> = {
-  20: { box: "border-brand/30 bg-brand/10", icon: "bg-brand/20 text-brand-light", bar: "from-brand to-brand-2" },
+  20: { box: "border-brand/30 bg-card-2", icon: "bg-card-2 text-brand", bar: "from-brand to-brand-2" },
   10: { box: "border-amber-400/30 bg-amber-400/10", icon: "bg-amber-400/15 text-amber-300", bar: "from-amber-400 to-brand" },
   0: { box: "border-red-400/30 bg-red-500/10", icon: "bg-red-500/15 text-red-300", bar: "from-red-500 to-red-400" },
 };
@@ -41,7 +41,7 @@ export function CreditUsageBar({ usage, className }: { usage: CreditUsage; class
     <Card className={cn("animate-fade-up p-5 sm:p-6", className)} aria-label="Consumo de créditos no ciclo">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex items-center gap-3">
-          <span className={cn("flex size-11 items-center justify-center rounded-2xl", tone?.icon ?? "bg-brand/15 text-brand-light")}>
+          <span className={cn("flex size-11 items-center justify-center rounded-2xl", tone?.icon ?? "bg-card-2 text-brand")}>
             <Gauge className="size-5" />
           </span>
           <div>

@@ -1,19 +1,21 @@
 /**
- * Ilustrações vetoriais da landing page (somente demonstrativas, paleta preto/roxo).
+ * Ilustrações vetoriais da landing page (somente demonstrativas, fundo preto com uma cor de destaque por cena).
  * Cada cena usa viewBox 400×400 com "slice": funciona em cards 16:9, 4:3 e 9:16 (o centro é sempre preservado).
  */
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export const P = {
-  black: "#080609",
-  black2: "#100B14",
-  deep: "#190D29",
-  brand: "#7628D9",
-  vivid: "#963FFF",
-  light: "#B78AFF",
-  white: "#FFFFFF",
-  gray: "#A5A0AA",
+interface Tone { black: string; black2: string; deep: string; mid: string; strong: string; brand: string; vivid: string; light: string; pale: string; white: string; gray: string }
+
+const NEUTRAL = { black: "#080808", black2: "#0E0E0E", white: "#FFFFFF", gray: "#A0A0A0" };
+const LIME: Tone = { ...NEUTRAL, deep: "#1C2109", mid: "#272E0C", strong: "#4C5C0D", brand: "#7F9B05", vivid: "#B9E900", light: "#D5FF00", pale: "#F1FFB3" };
+const VIOLET: Tone = { ...NEUTRAL, deep: "#1A1030", mid: "#261447", strong: "#3F1A80", brand: "#6426D1", vivid: "#873BFF", light: "#BF9BFF", pale: "#DDCBFF" };
+const MAGENTA: Tone = { ...NEUTRAL, deep: "#280B1B", mid: "#3B1027", strong: "#74124A", brand: "#B80F64", vivid: "#FF168A", light: "#FF8CC5", pale: "#FFD0E6" };
+
+/** Cada cena tem uma única cor de destaque (os ids dos gradientes são fixos por cena). */
+const TONES: Record<ArtVariant, Tone> = {
+  podcast: MAGENTA, live: LIME, short: LIME, character: VIOLET, fantasy: VIOLET, environment: LIME,
+  city: MAGENTA, robot: LIME, story: VIOLET, creative: MAGENTA, editor: LIME, creature: VIOLET,
 };
 
 export type ArtVariant =
@@ -30,7 +32,7 @@ export type ArtVariant =
   | "editor"
   | "creature";
 
-function Frame({ id, children, glow = "50% 35%" }: { id: string; children: ReactNode; glow?: string }) {
+function Frame({ P, id, children, glow = "50% 35%" }: { P: Tone; id: string; children: ReactNode; glow?: string }) {
   const [gx, gy] = glow.split(" ");
   return (
     <>
@@ -47,7 +49,7 @@ function Frame({ id, children, glow = "50% 35%" }: { id: string; children: React
   );
 }
 
-const Stars = ({ seed = 1, n = 28, h = 220 }: { seed?: number; n?: number; h?: number }) => (
+const Stars = ({ P, seed = 1, n = 28, h = 220 }: { P: Tone; seed?: number; n?: number; h?: number }) => (
   <g fill={P.white}>
     {Array.from({ length: n }).map((_, i) => {
       const x = (i * 97 * seed + 31) % 400;
@@ -57,16 +59,16 @@ const Stars = ({ seed = 1, n = 28, h = 220 }: { seed?: number; n?: number; h?: n
   </g>
 );
 
-const scenes: Record<ArtVariant, () => ReactNode> = {
-  podcast: () => (
-    <Frame id="pod" glow="50% 30%">
+const scenes: Record<ArtVariant, (P: Tone) => ReactNode> = {
+  podcast: (P) => (
+    <Frame P={P} id="pod" glow="50% 30%">
       <defs>
         <radialGradient id="pod-lamp" cx="50%" cy="20%" r="45%">
           <stop offset="0" stopColor={P.vivid} stopOpacity="0.55" />
           <stop offset="1" stopColor={P.vivid} stopOpacity="0" />
         </radialGradient>
         <linearGradient id="pod-fig" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2A1645" />
+          <stop offset="0" stopColor={P.mid} />
           <stop offset="1" stopColor={P.black} />
         </linearGradient>
       </defs>
@@ -78,7 +80,7 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
         ))}
       </g>
       <rect x="0" y="250" width="400" height="150" fill={P.black} />
-      <rect x="40" y="248" width="320" height="10" rx="5" fill="#241238" />
+      <rect x="40" y="248" width="320" height="10" rx="5" fill={P.mid} />
       {/* apresentadores */}
       {[110, 290].map((cx, i) => (
         <g key={cx}>
@@ -109,11 +111,11 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  live: () => (
-    <Frame id="live" glow="40% 40%">
+  live: (P) => (
+    <Frame P={P} id="live" glow="40% 40%">
       <defs>
         <linearGradient id="live-sky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2B1150" />
+          <stop offset="0" stopColor={P.mid} />
           <stop offset="1" stopColor={P.black2} />
         </linearGradient>
       </defs>
@@ -139,8 +141,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
       </g>
       {/* facecam */}
       <rect x="36" y="196" width="78" height="80" rx="12" fill={P.black} stroke={P.vivid} strokeWidth="2" />
-      <circle cx="75" cy="228" r="16" fill="#2A1645" stroke={P.light} />
-      <path d="M48 276 Q75 240 102 276" fill="#2A1645" stroke={P.light} />
+      <circle cx="75" cy="228" r="16" fill={P.mid} stroke={P.light} />
+      <path d="M48 276 Q75 240 102 276" fill={P.mid} stroke={P.light} />
       <rect x="36" y="54" width="70" height="22" rx="6" fill={P.vivid} />
       <circle cx="49" cy="65" r="4" fill={P.white} />
       <text x="58" y="69" fontFamily="system-ui" fontSize="11" fontWeight="800" fill={P.white}>AO VIVO</text>
@@ -154,8 +156,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  short: () => (
-    <Frame id="short" glow="50% 50%">
+  short: (P) => (
+    <Frame P={P} id="short" glow="50% 50%">
       <defs>
         <linearGradient id="short-scr" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor={P.brand} />
@@ -183,13 +185,13 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  character: () => (
-    <Frame id="char" glow="50% 25%">
+  character: (P) => (
+    <Frame P={P} id="char" glow="50% 25%">
       <defs>
         <radialGradient id="char-head" cx="35%" cy="30%" r="70%">
           <stop offset="0" stopColor={P.light} />
           <stop offset="0.45" stopColor={P.vivid} />
-          <stop offset="1" stopColor="#2A0F52" />
+          <stop offset="1" stopColor={P.mid} />
         </radialGradient>
         <radialGradient id="char-body" cx="35%" cy="25%" r="80%">
           <stop offset="0" stopColor={P.vivid} />
@@ -224,8 +226,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  fantasy: () => (
-    <Frame id="fan" glow="70% 25%">
+  fantasy: (P) => (
+    <Frame P={P} id="fan" glow="70% 25%">
       <defs>
         <radialGradient id="fan-moon" cx="50%" cy="50%" r="50%">
           <stop offset="0" stopColor={P.light} stopOpacity="0.6" />
@@ -236,11 +238,11 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
           <stop offset="1" stopColor={P.vivid} stopOpacity="0.35" />
         </linearGradient>
       </defs>
-      <Stars seed={3} />
+      <Stars P={P} seed={3} />
       <circle cx="285" cy="95" r="90" fill="url(#fan-moon)" />
       <circle cx="285" cy="95" r="38" fill={P.light} />
       <circle cx="272" cy="86" r="8" fill={P.vivid} opacity="0.35" />
-      <polygon points="0,260 70,170 130,230 200,140 280,240 340,180 400,230 400,400 0,400" fill="#1E0E35" />
+      <polygon points="0,260 70,170 130,230 200,140 280,240 340,180 400,230 400,400 0,400" fill={P.mid} />
       {/* castelo */}
       <g fill={P.black}>
         <rect x="160" y="170" width="80" height="140" />
@@ -266,8 +268,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  environment: () => (
-    <Frame id="env" glow="50% 55%">
+  environment: (P) => (
+    <Frame P={P} id="env" glow="50% 55%">
       <defs>
         <linearGradient id="env-floor" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor={P.vivid} stopOpacity="0.5" />
@@ -306,17 +308,17 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  city: () => (
-    <Frame id="city" glow="50% 70%">
+  city: (P) => (
+    <Frame P={P} id="city" glow="50% 70%">
       <defs>
         <linearGradient id="city-sky" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor={P.black} />
-          <stop offset="0.7" stopColor="#3A1470" />
+          <stop offset="0.7" stopColor={P.strong} />
           <stop offset="1" stopColor={P.vivid} />
         </linearGradient>
       </defs>
       <rect width="400" height="300" fill="url(#city-sky)" />
-      <Stars seed={5} n={18} h={140} />
+      <Stars P={P} seed={5} n={18} h={140} />
       {[
         [10, 170, 50], [60, 120, 40], [100, 190, 36], [136, 80, 50], [186, 150, 30], [216, 60, 44],
         [260, 140, 40], [300, 100, 48], [348, 160, 52],
@@ -342,8 +344,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  robot: () => (
-    <Frame id="rob" glow="50% 40%">
+  robot: (P) => (
+    <Frame P={P} id="rob" glow="50% 40%">
       <defs>
         <linearGradient id="rob-visor" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor={P.light} />
@@ -352,11 +354,11 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
         </linearGradient>
         <radialGradient id="rob-helm" cx="35%" cy="30%" r="75%">
           <stop offset="0" stopColor={P.white} />
-          <stop offset="0.35" stopColor="#D9C8F5" />
-          <stop offset="1" stopColor="#4B2A80" />
+          <stop offset="0.35" stopColor={P.pale} />
+          <stop offset="1" stopColor={P.strong} />
         </radialGradient>
       </defs>
-      <Stars seed={7} n={30} h={400} />
+      <Stars P={P} seed={7} n={30} h={400} />
       <path d="M90 400 Q100 290 200 280 Q300 290 310 400 Z" fill="url(#rob-helm)" />
       <circle cx="200" cy="180" r="110" fill="url(#rob-helm)" />
       <rect x="112" y="128" width="176" height="110" rx="55" fill="url(#rob-visor)" stroke={P.black} strokeWidth="6" />
@@ -367,14 +369,14 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  story: () => (
-    <Frame id="sto" glow="50% 50%">
+  story: (P) => (
+    <Frame P={P} id="sto" glow="50% 50%">
       {[
         [30, 40, "fantasy"], [210, 40, "char"], [30, 210, "city"], [210, 210, "env"],
       ].map(([x, y, k], i) => (
         <g key={i}>
           <rect x={x as number} y={y as number} width="160" height="150" rx="14" fill={P.black} stroke={P.brand} strokeOpacity="0.7" />
-          <rect x={(x as number) + 8} y={(y as number) + 8} width="144" height="98" rx="8" fill={i % 2 ? P.deep : "#22103D"} />
+          <rect x={(x as number) + 8} y={(y as number) + 8} width="144" height="98" rx="8" fill={i % 2 ? P.deep : P.mid} />
           {k === "fantasy" && <circle cx={(x as number) + 110} cy={(y as number) + 40} r="16" fill={P.light} />}
           {k === "fantasy" && <polygon points={`${(x as number) + 8},${(y as number) + 106} ${(x as number) + 60},${(y as number) + 50} ${(x as number) + 100},${(y as number) + 90} ${(x as number) + 152},${(y as number) + 60} ${(x as number) + 152},${(y as number) + 106}`} fill={P.brand} />}
           {k === "char" && <circle cx={(x as number) + 80} cy={(y as number) + 56} r="28" fill={P.vivid} />}
@@ -393,8 +395,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  creative: () => (
-    <Frame id="cre" glow="50% 50%">
+  creative: (P) => (
+    <Frame P={P} id="cre" glow="50% 50%">
       <defs>
         <linearGradient id="cre-r1" x1="0" y1="0" x2="1" y2="0">
           <stop offset="0" stopColor={P.brand} stopOpacity="0" />
@@ -408,7 +410,7 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
           <stop offset="1" stopColor={P.deep} />
         </radialGradient>
       </defs>
-      <Stars seed={2} n={36} h={400} />
+      <Stars P={P} seed={2} n={36} h={400} />
       {[0, 1, 2, 3, 4].map((i) => (
         <path key={i} d={`M-20 ${150 + i * 26} C 100 ${60 + i * 30}, 260 ${330 - i * 20}, 420 ${200 + i * 12}`}
           stroke="url(#cre-r1)" strokeWidth={14 - i * 2} fill="none" opacity={0.75 - i * 0.12} strokeLinecap="round" />
@@ -421,8 +423,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  editor: () => (
-    <Frame id="edi" glow="50% 30%">
+  editor: (P) => (
+    <Frame P={P} id="edi" glow="50% 30%">
       <rect x="20" y="24" width="360" height="352" rx="18" fill={P.black} stroke={P.brand} strokeOpacity="0.5" />
       <g fill={P.gray} opacity="0.5">
         <circle cx="40" cy="44" r="5" /><circle cx="56" cy="44" r="5" /><circle cx="72" cy="44" r="5" />
@@ -435,7 +437,7 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
           <path d={`M${x + 18} 166 Q${x + 40} 140 ${x + 62} 166`} fill={i === 1 ? P.light : P.brand} />
           <rect x={x + 10} y="180" width="60" height="14" rx="4" fill={P.black} opacity="0.7" />
           <text x={x + 40} y="190" textAnchor="middle" fontFamily="system-ui" fontSize="8" fontWeight="800" fill={P.white}>
-            {["MOMENTO 1", "VIRAL 98", "MOMENTO 3"][i]}
+            {["MOMENTO 1", "MOMENTO 2", "MOMENTO 3"][i]}
           </text>
         </g>
       ))}
@@ -457,8 +459,8 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
     </Frame>
   ),
 
-  creature: () => (
-    <Frame id="crea" glow="50% 60%">
+  creature: (P) => (
+    <Frame P={P} id="crea" glow="50% 60%">
       <defs>
         <radialGradient id="crea-body" cx="40%" cy="30%" r="75%">
           <stop offset="0" stopColor={P.light} />
@@ -466,11 +468,11 @@ const scenes: Record<ArtVariant, () => ReactNode> = {
           <stop offset="1" stopColor={P.deep} />
         </radialGradient>
       </defs>
-      <Stars seed={9} n={20} h={200} />
+      <Stars P={P} seed={9} n={20} h={200} />
       {/* árvore mágica */}
       <path d="M40 400 Q60 250 30 160" stroke={P.black} strokeWidth="26" fill="none" />
-      <circle cx="40" cy="140" r="60" fill="#22103D" />
-      <circle cx="360" cy="120" r="70" fill="#22103D" />
+      <circle cx="40" cy="140" r="60" fill={P.mid} />
+      <circle cx="360" cy="120" r="70" fill={P.mid} />
       <g fill={P.light}>
         {[[60, 120], [20, 160], [340, 90], [380, 140], [330, 160]].map(([x, y]) => <circle key={`${x}${y}`} cx={x} cy={y} r="4" opacity="0.8" />)}
       </g>
@@ -502,7 +504,7 @@ export function Art({ variant, className, label }: { variant: ArtVariant; classN
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {scenes[variant]()}
+      {scenes[variant](TONES[variant])}
     </svg>
   );
 }

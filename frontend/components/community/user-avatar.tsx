@@ -4,7 +4,7 @@ export function UserAvatar({ name, url, className }: { name: string; url: string
   return (
     <span
       className={cn(
-        "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-brand-2 text-xs font-bold text-white",
+        "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-line text-xs font-semibold text-fg",
         className,
       )}
     >
