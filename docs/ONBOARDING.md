@@ -4,7 +4,7 @@ Do zero até rodar o CLIPIA localmente, executar os testes e enviar a primeira c
 
 ## 1. Acesso ao GitHub
 
-- Repositório **privado**: `El3Pdrin/CLIPIA`, branch principal `master`. Ele deve continuar privado.
+- Repositório **público**: `El3Pdrin/CLIPIA`, branch principal `master`. Qualquer pessoa pode ver o código; para alterar, é preciso aceitar o convite. Nunca envie chaves ou senhas.
 - O dono do repositório convida você em *Settings → Collaborators*. Aceite o convite pelo e-mail ou em `https://github.com/El3Pdrin/CLIPIA/invitations`.
 - Autenticação recomendada: [GitHub CLI](https://cli.github.com/) (`gh auth login`) ou chave SSH cadastrada na sua conta.
 

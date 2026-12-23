@@ -4,14 +4,36 @@
     {
       "name": "backend",
       "runtimeExecutable": "powershell",
-      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location backend; $D='C:/Users/pedro/AppData/Local/Temp/claude/s/724713845546/scratchpad/dev'; $env:DATABASE_URL=\"sqlite:///$D/dev.db\"; $env:STORAGE_LOCAL_DIR=\"$D/storage\"; $env:WORK_DIR=\"$D/work\"; $env:FFMPEG_DISABLED='true'; $env:CELERY_TASK_ALWAYS_EAGER='true'; $env:RATE_LIMIT_ENABLED='false'; .venv/Scripts/alembic upgrade head; if ($?) { .venv/Scripts/uvicorn app.main:app --port 8000 }"],
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "Set-Location backend; $D='C:/Users/pedro/AppData/Local/Temp/claude/s/724713845546/scratchpad/dev'; $env:DATABASE_URL=\"sqlite:///$D/dev.db\"; $env:STORAGE_LOCAL_DIR=\"$D/storage\"; $env:WORK_DIR=\"$D/work\"; $env:FFMPEG_DISABLED='true'; $env:CELERY_TASK_ALWAYS_EAGER='true'; $env:RATE_LIMIT_ENABLED='false'; $env:FRONTEND_URL='http://localhost:3000'; $env:CORS_ORIGINS='http://localhost:3000'; .venv/Scripts/alembic upgrade head; if ($?) { .venv/Scripts/uvicorn app.main:app --port 8000 }"
+      ],
       "port": 8000
     },
     {
       "name": "frontend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "3000"
+      ],
       "port": 3000
+    },
+    {
+      "name": "backend-sandbox",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "Set-Location backend; $D=\"$env:LOCALAPPDATA/Temp/clipia-sandbox\"; $env:DATABASE_URL='postgresql+psycopg://clipia@127.0.0.1:55432/clipia_sandbox'; $env:STORAGE_LOCAL_DIR=\"$D/storage\"; $env:WORK_DIR=\"$D/work\"; $env:FFMPEG_DISABLED='true'; $env:CELERY_TASK_ALWAYS_EAGER='true'; $env:RATE_LIMIT_ENABLED='false'; $env:FRONTEND_URL='http://localhost:3000'; $env:CORS_ORIGINS='http://localhost:3000'; .venv/Scripts/alembic upgrade head; if ($?) { .venv/Scripts/uvicorn app.main:app --port 8000 }"
+      ],
+      "port": 8000
     }
   ]
 }

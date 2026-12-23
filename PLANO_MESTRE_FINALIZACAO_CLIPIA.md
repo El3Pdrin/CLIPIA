@@ -78,7 +78,7 @@ Caminho recomendado:
 
 ## 3. Último commit e estado do Git
 
-- **Branch:** `master`, sincronizada com `origin/master` (repositório privado `El3Pdrin/CLIPIA`).
+- **Branch:** `master`, sincronizada com `origin/master` (repositório público `El3Pdrin/CLIPIA`).
 - **HEAD:** `01e403e` "Monitora o worker billing: execuções, health check, painel admin e Docker". Histórico com 17 commits.
 - **Commits financeiros recentes:**
   - `e92fd46`: E1, E2, P1, P2, P3, P5 e P9.

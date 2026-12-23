@@ -58,4 +58,4 @@ Frontend em `http://localhost:3000`, API em `http://localhost:8000/api/v1`. Sem 
 
 ## Segurança
 
-Repositório **privado**. Nunca versione arquivos `.env`, chaves, tokens, senhas ou dados de usuários; a documentação lista apenas os **nomes** das variáveis de ambiente.
+Repositório **público**: tudo o que for enviado fica visível para qualquer pessoa. Nunca versione arquivos `.env`, chaves, tokens, senhas ou dados de usuários; a documentação lista apenas os **nomes** das variáveis de ambiente.
