@@ -30,6 +30,52 @@ git clone https://github.com/El3Pdrin/CLIPIA.git
 cd CLIPIA; git config user.name "Seu Nome"; git config user.email "seu-email-do-github"
 ```
 
+### 3.1 Caminho rápido — sem Docker, PostgreSQL ou Redis
+
+Para ver as telas e mexer no código só com Python 3.12 e Node.js, usando SQLite. No primeiro terminal, a partir da raiz do projeto, rode um comando por vez:
+
+```powershell
+cd backend
+```
+
+```powershell
+py -3.12 -m venv .venv
+```
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+```powershell
+Set-Content .env -Encoding ascii -Value 'DATABASE_URL=sqlite:///./dev.db','CELERY_TASK_ALWAYS_EAGER=true','RATE_LIMIT_ENABLED=false','FFMPEG_DISABLED=true','STORAGE_LOCAL_DIR=./storage','WORK_DIR=./storage/work'
+```
+
+```powershell
+.venv\Scripts\python -m alembic upgrade head
+```
+
+```powershell
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
+
+O `Set-Content` substitui o `backend/.env`, se já existir. Deixe esse terminal aberto e, em outro, também a partir da raiz:
+
+```powershell
+cd frontend
+```
+
+```powershell
+npm.cmd ci
+```
+
+```powershell
+npm.cmd run dev
+```
+
+Abra `http://localhost:3000` e crie uma conta. Sem SMTP, o link de confirmação de e-mail aparece no terminal do backend.
+
+Limites: a IA é simulada, a montagem de vídeo fica desligada e o YouTube só conecta com credenciais próprias ([DEPLOY.md](DEPLOY.md)). SQLite serve só para desenvolvimento; para trabalhar com banco, concorrência ou filas, use o caminho A ou B.
+
 ## 4. Caminho A — tudo com Docker
 
 ```powershell

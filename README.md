@@ -42,7 +42,7 @@ Edite `backend/.env` para desenvolvimento (`ENV=development`, um `SECRET_KEY` lo
 docker compose up -d --build
 ```
 
-Frontend em `http://localhost:3000`, API em `http://localhost:8000/api/v1`. Instalação sem Docker, testes e fluxo de Git: [guia de onboarding](docs/ONBOARDING.md).
+Frontend em `http://localhost:3000`, API em `http://localhost:8000/api/v1`. Sem Docker: [caminho rápido com SQLite](docs/ONBOARDING.md#31-caminho-rápido--sem-docker-postgresql-ou-redis). Testes e fluxo de Git: [guia de onboarding](docs/ONBOARDING.md).
 
 ## Documentação
 
